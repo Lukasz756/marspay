@@ -13,7 +13,7 @@ spring:
           delivery-client:
             provider: marspay-authorization-server
             client-id: interplanetary-relay
-            client-secret: ${MARSPAY_RELAY_CLIENT_SECRET:relay-secret}
+            client-secret: ${MARSPAY_RELAY_CLIENT_SECRET}
             client-authentication-method: client_secret_basic
             authorization-grant-type: client_credentials
             scope:

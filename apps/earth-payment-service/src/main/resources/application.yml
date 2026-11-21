@@ -12,7 +12,7 @@ spring:
           relay-client:
             provider: marspay-authorization-server
             client-id: earth-payment-service
-            client-secret: ${MARSPAY_EARTH_CLIENT_SECRET:earth-secret}
+            client-secret: ${MARSPAY_EARTH_CLIENT_SECRET}
             client-authentication-method: client_secret_basic
             authorization-grant-type: client_credentials
             scope:

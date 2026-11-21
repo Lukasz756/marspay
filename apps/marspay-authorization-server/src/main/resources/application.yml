@@ -14,7 +14,7 @@ spring:
           mars-node:
             registration:
               client-id: mars-payment-node
-              client-secret: "{noop}${MARSPAY_MARS_CLIENT_SECRET:mars-secret}"
+              client-secret: "${MARSPAY_MARS_CLIENT_SECRET_HASH}"
               client-authentication-methods:
                 - client_secret_basic
               authorization-grant-types:
@@ -27,7 +27,7 @@ spring:
           earth-service:
             registration:
               client-id: earth-payment-service
-              client-secret: "{noop}${MARSPAY_EARTH_CLIENT_SECRET:earth-secret}"
+              client-secret: "${MARSPAY_EARTH_CLIENT_SECRET_HASH}"
               client-authentication-methods:
                 - client_secret_basic
               authorization-grant-types:
@@ -40,7 +40,7 @@ spring:
           relay:
             registration:
               client-id: interplanetary-relay
-              client-secret: "{noop}${MARSPAY_RELAY_CLIENT_SECRET:relay-secret}"
+              client-secret: "${MARSPAY_RELAY_CLIENT_SECRET_HASH}"
               client-authentication-methods:
                 - client_secret_basic
               authorization-grant-types:
