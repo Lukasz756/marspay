@@ -48,7 +48,11 @@ class PaymentInboxIT extends AbstractPaymentIT {
         Payment payment = paymentService.createPayment(sourceAccountId, targetAccountId, 300,
                                                        "inbox-payment-" + UUID.randomUUID());
 
-        mockMvc.perform(post("/api/payments/{paymentId}/authorize", payment.getId()))
+        mockMvc.perform(post("/api/payments/{paymentId}/authorize", payment.getId())
+                                .header(
+                                        "Idempotency-Key",
+                                        "lifecycle-authorization-" + UUID.randomUUID()
+                                ))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("AUTHORIZATION_PENDING"));
 

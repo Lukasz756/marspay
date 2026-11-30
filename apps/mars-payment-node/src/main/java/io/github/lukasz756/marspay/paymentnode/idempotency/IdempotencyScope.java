@@ -1,5 +1,11 @@
 package io.github.lukasz756.marspay.paymentnode.idempotency;
 
 public enum IdempotencyScope {
-    CREATE_PAYMENT
+    CREATE_PAYMENT,
+    CREATE_BALANCE_TRANSFER,
+    CREDIT_BALANCE_ACCOUNT,
+    REQUEST_PAYMENT_AUTHORIZATION,
+    REQUEST_PAYMENT_CAPTURE,
+    REQUEST_PAYMENT_CANCEL,
+    REQUEST_PAYMENT_REFUND
 }

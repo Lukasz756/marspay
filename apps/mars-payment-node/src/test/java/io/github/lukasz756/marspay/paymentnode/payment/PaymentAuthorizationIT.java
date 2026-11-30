@@ -49,7 +49,13 @@ class PaymentAuthorizationIT extends AbstractPaymentIT {
 
         assertThat(ledgerService.getPaymentLedger(payment.getId())).isEmpty();
 
-        mockMvc.perform(post("/api/payments/{paymentId}/authorize", payment.getId()))
+        mockMvc.perform(
+                        post("/api/payments/{paymentId}/authorize", payment.getId())
+                                .header(
+                                        "Idempotency-Key",
+                                        "authorization-" + UUID.randomUUID()
+                                )
+                )
                 .andExpect(status().isConflict())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.status").value(409))

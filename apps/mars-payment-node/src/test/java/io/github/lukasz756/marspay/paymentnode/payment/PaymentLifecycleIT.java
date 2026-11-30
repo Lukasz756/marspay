@@ -51,7 +51,11 @@ class PaymentLifecycleIT extends AbstractPaymentIT {
         Payment payment = paymentService.createPayment(sourceAccountId, targetAccountId, 300,
                                                        "lifecycle-" + UUID.randomUUID());
 
-        mockMvc.perform(post("/api/payments/{paymentId}/authorize", payment.getId()))
+        mockMvc.perform(post("/api/payments/{paymentId}/authorize", payment.getId())
+                                .header(
+                                        "Idempotency-Key",
+                                        "lifecycle-authorization-" + UUID.randomUUID()
+                                ))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.id").value(payment.getId()
                                                           .toString()))
@@ -69,9 +73,19 @@ class PaymentLifecycleIT extends AbstractPaymentIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("AUTHORIZED"));
 
-        mockMvc.perform(post("/api/payments/{paymentId}/capture", payment.getId()))
+        mockMvc.perform(
+                        post(
+                                "/api/payments/{paymentId}/capture",
+                                payment.getId()
+                        )
+                                .header(
+                                        "Idempotency-Key",
+                                        "lifecycle-capture-" + UUID.randomUUID()
+                                )
+                )
                 .andExpect(status().isAccepted())
-                .andExpect(jsonPath("$.status").value("CAPTURE_PENDING"));
+                .andExpect(jsonPath("$.status")
+                                   .value("CAPTURE_PENDING"));
 
         receiveAndProcessPaymentResult(payment.getId(), "PAYMENT_CAPTURED", "CAPTURED");
 
@@ -128,7 +142,11 @@ class PaymentLifecycleIT extends AbstractPaymentIT {
 
         mockMvc.perform(post("/internal/relay/events").contentType(MediaType.APPLICATION_JSON)
                                 .with(relayJwt())
-                                .content(objectMapper.writeValueAsBytes(request)))
+                                .content(objectMapper.writeValueAsBytes(request))
+                                .header(
+                                        "Idempotency-Key",
+                                        "lifecycle-capture-" + UUID.randomUUID()
+                                ))
                 .andExpect(status().isAccepted())
                 .andExpect(header().string("Inbox-Duplicate", "false"));
 

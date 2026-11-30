@@ -18,31 +18,29 @@ public class PaymentController {
 
     private final PaymentService paymentService;
     private final IdempotentPaymentCreationService paymentCreationService;
+    private final IdempotentPaymentCommandService paymentCommandService;
 
-    public PaymentController(PaymentService paymentService, IdempotentPaymentCreationService paymentCreationService) {
+    public PaymentController(
+            PaymentService paymentService,
+            IdempotentPaymentCreationService paymentCreationService,
+            IdempotentPaymentCommandService paymentCommandService
+    ) {
         this.paymentService = paymentService;
         this.paymentCreationService = paymentCreationService;
+        this.paymentCommandService = paymentCommandService;
     }
 
     @PostMapping
     public ResponseEntity<String> createPayment(@RequestHeader("Idempotency-Key") @NotBlank @Size(max = 255) String idempotencyKey,
 
                                                 @Valid @RequestBody CreatePaymentRequest request) {
-        IdempotencyResult result = paymentCreationService.createPayment(idempotencyKey, request);
+        IdempotencyResult result =
+                paymentCreationService.createPayment(
+                        idempotencyKey,
+                        request
+                );
 
-        ResponseEntity.BodyBuilder responseBuilder =
-                ResponseEntity.status(result.responseStatus())
-                        .contentType(MediaType.APPLICATION_JSON);
-
-        if (result.responseLocation() != null) {
-            responseBuilder.location(URI.create(result.responseLocation()));
-        }
-
-        if (result.replayed()) {
-            responseBuilder.header("Idempotent-Replayed", "true");
-        }
-
-        return responseBuilder.body(result.responseBody());
+        return idempotentResponse(result);
     }
 
     @GetMapping("/{paymentId}")
@@ -53,35 +51,67 @@ public class PaymentController {
     }
 
     @PostMapping("/{paymentId}/authorize")
-    public ResponseEntity<PaymentResponse> requestAuthorization(@PathVariable UUID paymentId) {
-        Payment payment = paymentService.requestAuthorization(paymentId);
-
-        return ResponseEntity.accepted()
-                .body(PaymentResponse.from(payment));
+    public ResponseEntity<String> requestAuthorization(
+            @PathVariable UUID paymentId,
+            @RequestHeader("Idempotency-Key")
+            @NotBlank
+            @Size(max = 255)
+            String idempotencyKey
+    ) {
+        return idempotentResponse(
+                paymentCommandService.requestAuthorization(
+                        idempotencyKey,
+                        paymentId
+                )
+        );
     }
 
     @PostMapping("/{paymentId}/capture")
-    public ResponseEntity<PaymentResponse> requestCapture(@PathVariable UUID paymentId) {
-        Payment payment = paymentService.requestCapture(paymentId);
-
-        return ResponseEntity.accepted()
-                .body(PaymentResponse.from(payment));
+    public ResponseEntity<String> requestCapture(
+            @PathVariable UUID paymentId,
+            @RequestHeader("Idempotency-Key")
+            @NotBlank
+            @Size(max = 255)
+            String idempotencyKey
+    ) {
+        return idempotentResponse(
+                paymentCommandService.requestCapture(
+                        idempotencyKey,
+                        paymentId
+                )
+        );
     }
 
     @PostMapping("/{paymentId}/cancel")
-    public ResponseEntity<PaymentResponse> requestCancel(@PathVariable UUID paymentId) {
-        Payment payment = paymentService.requestCancel(paymentId);
-
-        return ResponseEntity.accepted()
-                .body(PaymentResponse.from(payment));
+    public ResponseEntity<String> requestCancel(
+            @PathVariable UUID paymentId,
+            @RequestHeader("Idempotency-Key")
+            @NotBlank
+            @Size(max = 255)
+            String idempotencyKey
+    ) {
+        return idempotentResponse(
+                paymentCommandService.requestCancel(
+                        idempotencyKey,
+                        paymentId
+                )
+        );
     }
 
     @PostMapping("/{paymentId}/refund")
-    public ResponseEntity<PaymentResponse> requestRefund(@PathVariable UUID paymentId) {
-        Payment payment = paymentService.requestRefund(paymentId);
-
-        return ResponseEntity.accepted()
-                .body(PaymentResponse.from(payment));
+    public ResponseEntity<String> requestRefund(
+            @PathVariable UUID paymentId,
+            @RequestHeader("Idempotency-Key")
+            @NotBlank
+            @Size(max = 255)
+            String idempotencyKey
+    ) {
+        return idempotentResponse(
+                paymentCommandService.requestRefund(
+                        idempotencyKey,
+                        paymentId
+                )
+        );
     }
 
     @GetMapping("/{paymentId}/operations")
@@ -93,5 +123,28 @@ public class PaymentController {
                         .toList();
 
         return ResponseEntity.ok(response);
+    }
+
+    private ResponseEntity<String> idempotentResponse(
+            IdempotencyResult result
+    ) {
+        ResponseEntity.BodyBuilder responseBuilder =
+                ResponseEntity.status(result.responseStatus())
+                        .contentType(MediaType.APPLICATION_JSON);
+
+        if (result.responseLocation() != null) {
+            responseBuilder.location(
+                    URI.create(result.responseLocation())
+            );
+        }
+
+        if (result.replayed()) {
+            responseBuilder.header(
+                    "Idempotent-Replayed",
+                    "true"
+            );
+        }
+
+        return responseBuilder.body(result.responseBody());
     }
 }

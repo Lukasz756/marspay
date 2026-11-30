@@ -53,6 +53,15 @@ public class OutboxEvent {
     @Column(name = "last_error", columnDefinition = "TEXT")
     private String lastError;
 
+    @Column(name = "locked_by", length = 100)
+    private String lockedBy;
+
+    @Column(name = "locked_until")
+    private Instant lockedUntil;
+
+    @Column(name = "claim_token")
+    private UUID claimToken;
+
     @Version
     @Column(nullable = false)
     private long version;
@@ -99,8 +108,8 @@ public class OutboxEvent {
         return new OutboxEvent(OutboxAggregateType.PAYMENT, paymentId, eventType, payload);
     }
 
-    public void markPublished(Instant publishedAt) {
-        requirePendingStatus();
+    public void markPublished(UUID claimToken, Instant publishedAt) {
+        requireClaimOwnership(claimToken);
 
         if (publishedAt == null) {
             throw new IllegalArgumentException("Published at must not be null");
@@ -110,10 +119,17 @@ public class OutboxEvent {
         this.status = OutboxEventStatus.PUBLISHED;
         this.publishedAt = publishedAt;
         this.lastError = null;
+
+        clearClaim();
     }
 
-    public void recordFailedAttempt(String error, Instant nextAttemptAt, int maxAttempts) {
-        requirePendingStatus();
+    public void recordFailedAttempt(
+            UUID claimToken,
+            String error,
+            Instant nextAttemptAt,
+            int maxAttempts
+    ) {
+        requireClaimOwnership(claimToken);
 
         if (error == null || error.isBlank()) {
             throw new IllegalArgumentException("Outbox error must not be blank");
@@ -124,7 +140,9 @@ public class OutboxEvent {
         }
 
         if (maxAttempts <= 0) {
-            throw new IllegalArgumentException("Maximum attempts must be greater than 0");
+            throw new IllegalArgumentException(
+                    "Maximum attempts must be greater than 0"
+            );
         }
 
         this.attemptCount = Math.incrementExact(attemptCount);
@@ -133,14 +151,37 @@ public class OutboxEvent {
         if (attemptCount >= maxAttempts) {
             this.status = OutboxEventStatus.FAILED;
         } else {
+            this.status = OutboxEventStatus.PENDING;
             this.availableAt = nextAttemptAt;
+        }
+
+        clearClaim();
+    }
+
+    private void requireClaimOwnership(UUID expectedClaimToken) {
+        if (expectedClaimToken == null) {
+            throw new IllegalArgumentException(
+                    "Outbox claim token must not be null"
+            );
+        }
+
+        if (status != OutboxEventStatus.PROCESSING) {
+            throw new IllegalStateException(
+                    "Only processing outbox events can be completed"
+            );
+        }
+
+        if (!expectedClaimToken.equals(claimToken)) {
+            throw new IllegalStateException(
+                    "Outbox event is owned by another worker"
+            );
         }
     }
 
-    private void requirePendingStatus() {
-        if (status != OutboxEventStatus.PENDING) {
-            throw new IllegalStateException("Only pending outbox events can be processed");
-        }
+    private void clearClaim() {
+        this.lockedBy = null;
+        this.lockedUntil = null;
+        this.claimToken = null;
     }
 
     public UUID getId() {
@@ -193,5 +234,17 @@ public class OutboxEvent {
 
     public Instant getUpdatedAt() {
         return updatedAt;
+    }
+
+    public String getLockedBy() {
+        return lockedBy;
+    }
+
+    public Instant getLockedUntil() {
+        return lockedUntil;
+    }
+
+    public UUID getClaimToken() {
+        return claimToken;
     }
 }

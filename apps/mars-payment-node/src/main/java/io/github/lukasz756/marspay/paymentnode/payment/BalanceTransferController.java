@@ -1,6 +1,10 @@
 package io.github.lukasz756.marspay.paymentnode.payment;
 
+import io.github.lukasz756.marspay.paymentnode.idempotency.IdempotencyResult;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,23 +16,46 @@ import java.util.UUID;
 public class BalanceTransferController {
 
     private final BalanceTransferService balanceTransferService;
+    private final IdempotentBalanceTransferService idempotentBalanceTransferService;
 
-    BalanceTransferController(BalanceTransferService balanceTransferService) {
+    BalanceTransferController(BalanceTransferService balanceTransferService,
+                              IdempotentBalanceTransferService idempotentBalanceTransferService) {
         this.balanceTransferService = balanceTransferService;
+        this.idempotentBalanceTransferService = idempotentBalanceTransferService;
     }
 
     @PostMapping
-    public ResponseEntity<BalanceTransferResponse> createBalanceTransfer(@Valid @RequestBody CreateBalanceTransferRequest request) {
-        BalanceTransfer transfer = balanceTransferService.transfer(request.sourceBalanceAccountId(),
-                                                                   request.targetBalanceAccountId(),
-                                                                   request.amountMinor(), request.reference());
+    public ResponseEntity<String> createBalanceTransfer(
+            @RequestHeader("Idempotency-Key")
+            @NotBlank
+            @Size(max = 255)
+            String idempotencyKey,
+            @Valid @RequestBody CreateBalanceTransferRequest request
+    ) {
+        IdempotencyResult result =
+                idempotentBalanceTransferService.createBalanceTransfer(
+                        idempotencyKey,
+                        request
+                );
 
-        BalanceTransferResponse response = BalanceTransferResponse.from(transfer);
+        ResponseEntity.BodyBuilder responseBuilder =
+                ResponseEntity.status(result.responseStatus())
+                        .contentType(MediaType.APPLICATION_JSON);
 
-        URI location = URI.create("/api/balance-transfers/" + response.id());
+        if (result.responseLocation() != null) {
+            responseBuilder.location(
+                    URI.create(result.responseLocation())
+            );
+        }
 
-        return ResponseEntity.created(location)
-                .body(response);
+        if (result.replayed()) {
+            responseBuilder.header(
+                    "Idempotent-Replayed",
+                    "true"
+            );
+        }
+
+        return responseBuilder.body(result.responseBody());
     }
 
     @GetMapping("/{transferId}")

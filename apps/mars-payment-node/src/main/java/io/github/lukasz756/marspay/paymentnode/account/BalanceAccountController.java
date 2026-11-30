@@ -1,6 +1,10 @@
 package io.github.lukasz756.marspay.paymentnode.account;
 
+import io.github.lukasz756.marspay.paymentnode.idempotency.IdempotencyResult;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,10 +16,15 @@ import java.util.UUID;
 public class BalanceAccountController {
 
     private final AccountService accountService;
+    private final IdempotentBalanceCreditService idempotentBalanceCreditService;
 
-
-    public BalanceAccountController(AccountService accountService) {
+    public BalanceAccountController(
+            AccountService accountService,
+            IdempotentBalanceCreditService idempotentBalanceCreditService
+    ) {
         this.accountService = accountService;
+        this.idempotentBalanceCreditService =
+                idempotentBalanceCreditService;
     }
 
     @PostMapping("/api/account-holders/{accountHolderId}/balance-accounts")
@@ -50,17 +59,40 @@ public class BalanceAccountController {
     }
 
     @PostMapping("/api/balance-accounts/{balanceAccountId}/credits")
-    public ResponseEntity<BalanceOperationResponse> creditBalanceAccount(@PathVariable UUID balanceAccountId,
-                                                                         @Valid @RequestBody CreditBalanceAccountRequest request) {
-        BalanceOperation operation = accountService.creditBalanceAccount(balanceAccountId, request.amountMinor(),
-                                                                         request.reference());
+    public ResponseEntity<String> creditBalanceAccount(
+            @PathVariable UUID balanceAccountId,
+            @RequestHeader("Idempotency-Key")
+            @NotBlank
+            @Size(max = 255)
+            String idempotencyKey,
+            @Valid @RequestBody CreditBalanceAccountRequest request
+    ) {
 
-        BalanceOperationResponse response = BalanceOperationResponse.from(operation);
+        IdempotencyResult result =
+                idempotentBalanceCreditService.creditBalanceAccount(
+                        idempotencyKey,
+                        balanceAccountId,
+                        request
+                );
 
-        URI location = URI.create("/api/balance-operations/" + response.id());
+        ResponseEntity.BodyBuilder responseBuilder =
+                ResponseEntity.status(result.responseStatus())
+                        .contentType(MediaType.APPLICATION_JSON);
 
-        return ResponseEntity.created(location)
-                .body(response);
+        if (result.responseLocation() != null) {
+            responseBuilder.location(
+                    URI.create(result.responseLocation())
+            );
+        }
+
+        if (result.replayed()) {
+            responseBuilder.header(
+                    "Idempotent-Replayed",
+                    "true"
+            );
+        }
+
+        return responseBuilder.body(result.responseBody());
     }
 
     @GetMapping("/api/balance-accounts/{balanceAccountId}/operations")
@@ -73,4 +105,5 @@ public class BalanceAccountController {
 
         return ResponseEntity.ok(response);
     }
+
 }

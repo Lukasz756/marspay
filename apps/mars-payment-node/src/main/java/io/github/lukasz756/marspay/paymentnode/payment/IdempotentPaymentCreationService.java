@@ -1,11 +1,9 @@
 package io.github.lukasz756.marspay.paymentnode.payment;
 
+import io.github.lukasz756.marspay.paymentnode.idempotency.IdempotencyExecutor;
 import io.github.lukasz756.marspay.paymentnode.idempotency.IdempotencyResult;
 import io.github.lukasz756.marspay.paymentnode.idempotency.IdempotencyScope;
-import io.github.lukasz756.marspay.paymentnode.idempotency.IdempotencyService;
 import io.github.lukasz756.marspay.paymentnode.idempotency.RequestHasher;
-import org.hibernate.exception.ConstraintViolationException;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -16,30 +14,34 @@ import java.net.URI;
 public class IdempotentPaymentCreationService {
 
     private final PaymentService paymentService;
-    private final IdempotencyService idempotencyService;
+    private final IdempotencyExecutor idempotencyExecutor;
     private final ObjectMapper objectMapper;
 
-    public IdempotentPaymentCreationService(PaymentService paymentService, IdempotencyService idempotencyService,
-                                            ObjectMapper objectMapper) {
+    public IdempotentPaymentCreationService(
+            PaymentService paymentService,
+            IdempotencyExecutor idempotencyExecutor,
+            ObjectMapper objectMapper
+    ) {
         this.paymentService = paymentService;
-        this.idempotencyService = idempotencyService;
+        this.idempotencyExecutor = idempotencyExecutor;
         this.objectMapper = objectMapper;
     }
 
-    public IdempotencyResult createPayment(String idempotencyKey, CreatePaymentRequest request) {
-        String requestHash = RequestHasher.sha256(canonicalRequest(request));
+    public IdempotencyResult createPayment(
+            String idempotencyKey,
+            CreatePaymentRequest request
+    ) {
+        String requestHash =
+                RequestHasher.sha256(canonicalRequest(request));
 
-        try {
-            return idempotencyService.execute(IdempotencyScope.CREATE_PAYMENT, idempotencyKey, requestHash,
-                                              () -> executePaymentCreation(request));
-        } catch (DataIntegrityViolationException exception) {
-            if (!isIdempotencyKeyConflict(exception)) {
-                throw exception;
-            }
-
-            return idempotencyService.replayExisting(IdempotencyScope.CREATE_PAYMENT, idempotencyKey, requestHash);
-        }
+        return idempotencyExecutor.execute(
+                IdempotencyScope.CREATE_PAYMENT,
+                idempotencyKey,
+                requestHash,
+                () -> executePaymentCreation(request)
+        );
     }
+
 
     private IdempotencyResult executePaymentCreation(CreatePaymentRequest request) {
         Payment payment = paymentService.createPayment(request.sourceBalanceAccountId(),
@@ -64,20 +66,5 @@ public class IdempotentPaymentCreationService {
         return "source=" + request.sourceBalanceAccountId() + "\ntarget=" + request.targetBalanceAccountId() +
                 "\namount=" + request.amountMinor() + "\nreference=" + request.reference()
                 .trim();
-    }
-
-    private boolean isIdempotencyKeyConflict(DataIntegrityViolationException exception) {
-        Throwable cause = exception;
-
-        while (cause != null) {
-            if (cause instanceof ConstraintViolationException violation && "uq_idempotency_record_scope_key".equals(
-                    violation.getConstraintName())) {
-                return true;
-            }
-
-            cause = cause.getCause();
-        }
-
-        return false;
     }
 }

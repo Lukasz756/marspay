@@ -14,10 +14,16 @@ import java.util.UUID;
 @Service
 public class OutboxService {
 
+    private final OutboxClaimRepository outboxClaimRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
 
-    OutboxService(OutboxEventRepository outboxEventRepository, ObjectMapper objectMapper) {
+    OutboxService(
+            OutboxClaimRepository outboxClaimRepository,
+            OutboxEventRepository outboxEventRepository,
+            ObjectMapper objectMapper
+    ) {
+        this.outboxClaimRepository = outboxClaimRepository;
         this.outboxEventRepository = outboxEventRepository;
         this.objectMapper = objectMapper;
     }
@@ -37,30 +43,73 @@ public class OutboxService {
         }
     }
 
-    @Transactional(readOnly = true)
-    public List<OutboxMessage> findReadyEvents(Instant now) {
+    @Transactional
+    public List<ClaimedOutboxMessage> claimReadyEvents(
+            Instant now,
+            Instant lockedUntil,
+            String workerId,
+            int batchSize
+    ) {
         if (now == null) {
             throw new IllegalArgumentException("Current time must not be null");
         }
 
-        return outboxEventRepository.findTop50ByStatusAndAvailableAtLessThanEqualOrderByAvailableAtAscCreatedAtAsc(
-                        OutboxEventStatus.PENDING, now)
-                .stream()
-                .map(OutboxMessage::from)
-                .toList();
+        if (lockedUntil == null || !lockedUntil.isAfter(now)) {
+            throw new IllegalArgumentException(
+                    "Lock expiration must be after current time"
+            );
+        }
+
+        if (workerId == null || workerId.isBlank()) {
+            throw new IllegalArgumentException("Worker id must not be blank");
+        }
+
+        if (workerId.length() > 100) {
+            throw new IllegalArgumentException(
+                    "Worker id must not exceed 100 characters"
+            );
+        }
+
+        if (batchSize <= 0) {
+            throw new IllegalArgumentException(
+                    "Batch size must be greater than 0"
+            );
+        }
+
+        return outboxClaimRepository.claimReadyEvents(
+                now,
+                lockedUntil,
+                workerId,
+                batchSize
+        );
     }
 
     @Transactional
-    public void markPublished(UUID eventId, Instant publishedAt) {
+    public void markPublished(
+            UUID eventId,
+            UUID claimToken,
+            Instant publishedAt
+    ) {
         OutboxEvent event = findEvent(eventId);
-        event.markPublished(publishedAt);
+        event.markPublished(claimToken, publishedAt);
     }
 
     @Transactional
-    public void recordFailedAttempt(UUID eventId, String error, Instant nextAttemptAt, int maxAttempts) {
+    public void recordFailedAttempt(
+            UUID eventId,
+            UUID claimToken,
+            String error,
+            Instant nextAttemptAt,
+            int maxAttempts
+    ) {
         OutboxEvent event = findEvent(eventId);
 
-        event.recordFailedAttempt(error, nextAttemptAt, maxAttempts);
+        event.recordFailedAttempt(
+                claimToken,
+                error,
+                nextAttemptAt,
+                maxAttempts
+        );
     }
 
     private OutboxEvent findEvent(UUID eventId) {

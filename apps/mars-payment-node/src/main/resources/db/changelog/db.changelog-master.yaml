@@ -42,3 +42,7 @@ databaseChangeLog:
   - include:
       file: changes/011-add-payment-processing-reason.yaml
       relativeToChangelogFile: true
+
+  - include:
+      file: changes/012-add-outbox-claim-lease.yaml
+      relativeToChangelogFile: true
