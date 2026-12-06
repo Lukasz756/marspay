@@ -1,0 +1,48 @@
+databaseChangeLog:
+  - changeSet:
+      id: 013-add-inbox-claim-lease
+      author: lukasz756
+      changes:
+        - addColumn:
+            tableName: inbox_event
+            columns:
+              - column:
+                  name: locked_by
+                  type: VARCHAR(100)
+              - column:
+                  name: locked_until
+                  type: TIMESTAMP WITH TIME ZONE
+              - column:
+                  name: claim_token
+                  type: UUID
+
+        - sql:
+            sql: >
+              ALTER TABLE inbox_event
+              DROP CONSTRAINT ck_inbox_event_status,
+              ADD CONSTRAINT ck_inbox_event_status
+              CHECK (status IN ('PENDING', 'PROCESSING', 'PROCESSED', 'FAILED')),
+              ADD CONSTRAINT ck_inbox_event_claim_lease
+              CHECK (
+                (status = 'PROCESSING'
+                  AND locked_by IS NOT NULL
+                  AND locked_until IS NOT NULL
+                  AND claim_token IS NOT NULL)
+                OR
+                (status <> 'PROCESSING'
+                  AND locked_by IS NULL
+                  AND locked_until IS NULL
+                  AND claim_token IS NULL)
+              )
+
+        - sql:
+            sql: >
+              CREATE INDEX ix_inbox_event_pending
+              ON inbox_event (available_at, received_at, event_id)
+              WHERE status = 'PENDING'
+
+        - sql:
+            sql: >
+              CREATE INDEX ix_inbox_event_processing_lease
+              ON inbox_event (locked_until)
+              WHERE status = 'PROCESSING'

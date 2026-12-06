@@ -1,13 +1,15 @@
 package io.github.lukasz756.marspay.earth.inbox;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
-import java.util.UUID;
+import java.util.Optional;
 
 @Service
 public class InboxService {
@@ -15,73 +17,98 @@ public class InboxService {
     private final InboxEventRepository inboxEventRepository;
     private final ObjectMapper objectMapper;
     private final PaymentInboxEventHandler paymentInboxEventHandler;
+    private final InboxClaimRepository claimRepository;
 
-    InboxService(InboxEventRepository inboxEventRepository, ObjectMapper objectMapper,
-                 PaymentInboxEventHandler paymentInboxEventHandler) {
+    InboxService(
+            InboxEventRepository inboxEventRepository,
+            ObjectMapper objectMapper,
+            PaymentInboxEventHandler paymentInboxEventHandler,
+            InboxClaimRepository claimRepository
+    ) {
         this.inboxEventRepository = inboxEventRepository;
         this.objectMapper = objectMapper;
         this.paymentInboxEventHandler = paymentInboxEventHandler;
+        this.claimRepository = claimRepository;
     }
 
     @Transactional
     public InboxReceiveResult receive(IncomingEventRequest request) {
-        if (inboxEventRepository.existsById(request.eventId())) {
-            return new InboxReceiveResult(request.eventId(), true);
-        }
-
         try {
             String payloadJson = objectMapper.writeValueAsString(request.payload());
+            InboxEvent event = InboxEvent.pending(
+                    request.eventId(), request.source(), request.aggregateType(),
+                    request.aggregateId(), request.eventType(), payloadJson
+            );
 
-            InboxEvent event = InboxEvent.pending(request.eventId(), request.source(), request.aggregateType(),
-                                                  request.aggregateId(), request.eventType(), payloadJson);
+            int inserted = inboxEventRepository.insertIfAbsent(
+                    event.getEventId(), event.getSource(), event.getAggregateType(),
+                    event.getAggregateId(), event.getEventType(), event.getPayload(),
+                    event.getAvailableAt()
+            );
 
-            inboxEventRepository.saveAndFlush(event);
+            if (inserted == 1) {
+                return new InboxReceiveResult(event.getEventId(), false);
+            }
 
-            return new InboxReceiveResult(event.getEventId(), false);
+            InboxEvent existing = inboxEventRepository.findById(event.getEventId())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Conflicting inbox event disappeared: " + event.getEventId()));
+
+            boolean sameEvent = existing.getSource().equals(event.getSource())
+                    && existing.getAggregateType().equals(event.getAggregateType())
+                    && existing.getAggregateId().equals(event.getAggregateId())
+                    && existing.getEventType().equals(event.getEventType())
+                    && objectMapper.readTree(existing.getPayload()).equals(request.payload());
+
+            if (!sameEvent) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Event id already used for a different inbox message"
+                );
+            }
+
+            return new InboxReceiveResult(event.getEventId(), true);
         } catch (JacksonException exception) {
-            throw new IllegalStateException("Cannot serialize inbox event payload", exception);
+            throw new IllegalStateException("Cannot read or write inbox event payload", exception);
         }
-    }
-
-    @Transactional(readOnly = true)
-    public List<UUID> findReadyEventIds(Instant now) {
-        if (now == null) {
-            throw new IllegalArgumentException("Current time must not be null");
-        }
-
-        return inboxEventRepository.findTop50ByStatusAndAvailableAtLessThanEqualOrderByAvailableAtAscReceivedAtAsc(
-                        InboxEventStatus.PENDING, now)
-                .stream()
-                .map(InboxEvent::getEventId)
-                .toList();
     }
 
     @Transactional
-    public void processEvent(UUID eventId, Instant processedAt) {
-        if (processedAt == null) {
-            throw new IllegalArgumentException("Processed at must not be null");
+    public Optional<InboxClaim> claimNext(String workerId, Duration lease) {
+        return claimRepository.claimNext(workerId, lease);
+    }
+
+    @Transactional
+    public boolean processClaim(InboxClaim claim) {
+        var owned = findOwnedForUpdate(claim);
+        if (owned.isEmpty()) {
+            return false;
         }
 
-        InboxEvent event = findEvent(eventId);
-
-        if (event.getStatus() != InboxEventStatus.PENDING) {
-            return;
-        }
-
+        InboxEvent event = owned.orElseThrow();
         paymentInboxEventHandler.handle(event);
-        event.markProcessed(processedAt);
+        event.markProcessed(Instant.now());
+        return true;
     }
 
     @Transactional
-    public void recordFailedAttempt(UUID eventId, String error, Instant nextAttemptAt, int maxAttempts) {
-        InboxEvent event = findEvent(eventId);
+    public boolean recordFailedAttempt(
+            InboxClaim claim,
+            String error,
+            Instant nextAttemptAt,
+            int maxAttempts
+    ) {
+        var owned = findOwnedForUpdate(claim);
+        if (owned.isEmpty()) {
+            return false;
+        }
 
-        event.recordFailedAttempt(error, nextAttemptAt, maxAttempts);
+        owned.orElseThrow().recordFailedAttempt(error, nextAttemptAt, maxAttempts);
+        return true;
     }
 
-    private InboxEvent findEvent(UUID eventId) {
-        return inboxEventRepository.findById(eventId)
-                .orElseThrow(() -> new IllegalStateException("Inbox event not " +
-                                                                     "found: " + eventId));
+    private Optional<InboxEvent> findOwnedForUpdate(InboxClaim claim) {
+        return inboxEventRepository.findOwnedForUpdate(
+                claim.eventId(), claim.workerId(), claim.claimToken());
     }
 }

@@ -6,8 +6,8 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
-import java.time.Instant;
-import java.util.List;
+import java.time.Duration;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -15,10 +15,16 @@ public class OutboxService {
 
     private final OutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
+    private final OutboxClaimRepository claimRepository;
 
-    OutboxService(OutboxEventRepository outboxEventRepository, ObjectMapper objectMapper) {
+    OutboxService(
+            OutboxEventRepository outboxEventRepository,
+            ObjectMapper objectMapper,
+            OutboxClaimRepository claimRepository
+    ) {
         this.outboxEventRepository = outboxEventRepository;
         this.objectMapper = objectMapper;
+        this.claimRepository = claimRepository;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -44,35 +50,20 @@ public class OutboxService {
         }
     }
 
-    @Transactional(readOnly = true)
-    public List<OutboxMessage> findReadyEvents(Instant now) {
-        if (now == null) {
-            throw new IllegalArgumentException("Current time must not be null");
-        }
-
-        return outboxEventRepository.findTop50ByStatusAndAvailableAtLessThanEqualOrderByAvailableAtAscCreatedAtAsc(
-                        OutboxEventStatus.PENDING, now)
-                .stream()
-                .map(OutboxMessage::from)
-                .toList();
+    @Transactional
+    public Optional<ClaimedOutboxMessage> claimNext(String workerId, Duration lease) {
+        return claimRepository.claimNext(workerId, lease);
     }
 
     @Transactional
-    public void markPublished(UUID eventId, Instant publishedAt) {
-        OutboxEvent event = findEvent(eventId);
-        event.markPublished(publishedAt);
+    public boolean markPublished(ClaimedOutboxMessage claim) {
+        return claimRepository.markPublished(claim);
     }
 
     @Transactional
-    public void recordFailedAttempt(UUID eventId, String error, Instant nextAttemptAt, int maxAttempts) {
-        OutboxEvent event = findEvent(eventId);
-
-        event.recordFailedAttempt(error, nextAttemptAt, maxAttempts);
-    }
-
-    private OutboxEvent findEvent(UUID eventId) {
-        return outboxEventRepository.findById(eventId)
-                .orElseThrow(() -> new IllegalStateException("Outbox event not " +
-                                                                     "found: " + eventId));
+    public boolean recordFailedAttempt(
+            ClaimedOutboxMessage claim, String error, long retrySeconds, int maxAttempts
+    ) {
+        return claimRepository.recordFailedAttempt(claim, error, retrySeconds, maxAttempts);
     }
 }

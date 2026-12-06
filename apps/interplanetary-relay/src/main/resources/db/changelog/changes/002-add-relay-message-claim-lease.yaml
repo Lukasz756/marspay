@@ -1,0 +1,48 @@
+databaseChangeLog:
+  - changeSet:
+      id: 002-add-relay-message-claim-lease
+      author: lukasz756
+      changes:
+        - addColumn:
+            tableName: relay_message
+            columns:
+              - column:
+                  name: locked_by
+                  type: VARCHAR(100)
+              - column:
+                  name: locked_until
+                  type: TIMESTAMP WITH TIME ZONE
+              - column:
+                  name: claim_token
+                  type: UUID
+
+        - sql:
+            sql: >
+              ALTER TABLE relay_message
+              DROP CONSTRAINT ck_relay_message_status,
+              ADD CONSTRAINT ck_relay_message_status
+              CHECK (status IN ('PENDING', 'PROCESSING', 'DELIVERED', 'FAILED')),
+              ADD CONSTRAINT ck_relay_message_claim_lease
+              CHECK (
+                (status = 'PROCESSING'
+                  AND locked_by IS NOT NULL
+                  AND locked_until IS NOT NULL
+                  AND claim_token IS NOT NULL)
+                OR
+                (status <> 'PROCESSING'
+                  AND locked_by IS NULL
+                  AND locked_until IS NULL
+                  AND claim_token IS NULL)
+              )
+
+        - sql:
+            sql: >
+              CREATE INDEX ix_relay_message_pending
+              ON relay_message (available_at, received_at, event_id)
+              WHERE status = 'PENDING'
+
+        - sql:
+            sql: >
+              CREATE INDEX ix_relay_message_processing_lease
+              ON relay_message (locked_until)
+              WHERE status = 'PROCESSING'

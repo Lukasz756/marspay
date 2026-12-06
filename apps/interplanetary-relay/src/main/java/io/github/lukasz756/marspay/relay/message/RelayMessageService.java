@@ -1,14 +1,14 @@
 package io.github.lukasz756.marspay.relay.message;
 
 import io.github.lukasz756.marspay.relay.delivery.RelayProperties;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
-import java.util.List;
-import java.util.UUID;
 
 @Service
 public class RelayMessageService {
@@ -30,9 +30,6 @@ public class RelayMessageService {
             String destination,
             RelayMessageRequest request
     ) {
-        if (relayMessageRepository.existsById(request.eventId())) {
-            return new RelayReceiveResult(request.eventId(), true);
-        }
 
         try {
             String payloadJson = objectMapper.writeValueAsString(request.payload());
@@ -51,43 +48,42 @@ public class RelayMessageService {
                     availableAt
             );
 
-            relayMessageRepository.saveAndFlush(message);
+            int inserted = relayMessageRepository.insertIfAbsent(
+                    message.getEventId(),
+                    message.getSource(),
+                    message.getDestination(),
+                    message.getAggregateType(),
+                    message.getAggregateId(),
+                    message.getEventType(),
+                    message.getPayload(),
+                    message.getAvailableAt()
+            );
 
-            return new RelayReceiveResult(message.getEventId(), false);
+            if (inserted == 1) {
+                return new RelayReceiveResult(message.getEventId(), false);
+            }
+
+            RelayMessage existing = relayMessageRepository.findById(message.getEventId())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Conflicting relay message disappeared: " + message.getEventId()));
+
+            boolean sameEvent = existing.getSource().equals(message.getSource())
+                    && existing.getDestination().equals(message.getDestination())
+                    && existing.getAggregateType().equals(message.getAggregateType())
+                    && existing.getAggregateId().equals(message.getAggregateId())
+                    && existing.getEventType().equals(message.getEventType())
+                    && objectMapper.readTree(existing.getPayload()).equals(request.payload());
+
+            if (!sameEvent) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Event id already used for a different relay message"
+                );
+            }
+
+            return new RelayReceiveResult(message.getEventId(), true);
         } catch (JacksonException exception) {
             throw new IllegalArgumentException("Cannot serialize relay message payload", exception);
         }
-    }
-
-    @Transactional(readOnly = true)
-    public List<RelayDeliveryMessage> findReadyMessages(Instant now) {
-        if (now == null) {
-            throw new IllegalArgumentException("Current time must not be null");
-        }
-
-        return relayMessageRepository.findTop50ByStatusAndAvailableAtLessThanEqualOrderByAvailableAtAscReceivedAtAsc(
-                        RelayMessageStatus.PENDING, now)
-                .stream()
-                .map(RelayDeliveryMessage::from)
-                .toList();
-    }
-
-    @Transactional
-    public void markDelivered(UUID eventId, Instant deliveredAt) {
-        RelayMessage message = findMessage(eventId);
-        message.markDelivered(deliveredAt);
-    }
-
-    @Transactional
-    public void recordFailedAttempt(UUID eventId, String error, Instant nextAttemptAt, int maxAttempts) {
-        RelayMessage message = findMessage(eventId);
-
-        message.recordFailedAttempt(error, nextAttemptAt, maxAttempts);
-    }
-
-    private RelayMessage findMessage(UUID eventId) {
-        return relayMessageRepository.findById(eventId)
-                .orElseThrow(() -> new IllegalStateException("Relay message " +
-                                                                     "not found: " + eventId));
     }
 }

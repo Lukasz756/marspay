@@ -1,67 +1,80 @@
 package io.github.lukasz756.marspay.relay.delivery;
 
-import io.github.lukasz756.marspay.relay.message.RelayDeliveryMessage;
-import io.github.lukasz756.marspay.relay.message.RelayMessageService;
+import io.github.lukasz756.marspay.relay.message.ClaimedRelayMessage;
+import io.github.lukasz756.marspay.relay.message.RelayDeliveryService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.time.Instant;
-import java.util.List;
+import java.util.UUID;
 
 @Component
 public class RelayDispatcher {
-
     private static final Logger logger = LoggerFactory.getLogger(RelayDispatcher.class);
 
+    private static final int MAX_MESSAGES_PER_RUN = 50;
     private static final int MAX_ATTEMPTS = 5;
+    private static final long RETRY_DELAY_SECONDS = 30;
+    private static final Duration LEASE = Duration.ofMinutes(2);
 
-    private static final Duration RETRY_DELAY = Duration.ofSeconds(30);
-
-    private final RelayMessageService relayMessageService;
+    private final String workerId = UUID.randomUUID().toString();
+    private final RelayDeliveryService relayDeliveryService;
     private final RelayTransport relayTransport;
 
-    public RelayDispatcher(RelayMessageService relayMessageService, RelayTransport relayTransport) {
-        this.relayMessageService = relayMessageService;
+    public RelayDispatcher(
+            RelayDeliveryService relayDeliveryService,
+            RelayTransport relayTransport
+    ) {
+        this.relayDeliveryService = relayDeliveryService;
         this.relayTransport = relayTransport;
     }
 
     @Scheduled(fixedDelay = 5000)
     public void dispatchReadyMessages() {
-        List<RelayDeliveryMessage> messages = relayMessageService.findReadyMessages(Instant.now());
+        for (int processed = 0; processed < MAX_MESSAGES_PER_RUN; processed++) {
+            var next = relayDeliveryService.claimNext(workerId, LEASE);
+            if (next.isEmpty()) {
+                return;
+            }
 
-        for (RelayDeliveryMessage message : messages) {
-            dispatch(message);
+            dispatch(next.orElseThrow());
         }
     }
 
-    private void dispatch(RelayDeliveryMessage message) {
+    private void dispatch(ClaimedRelayMessage claim) {
+        var message = claim.message();
+
         try {
             relayTransport.deliver(message);
         } catch (RuntimeException exception) {
-            logger.warn("Failed to deliver relay message: eventId={}", message.eventId(), exception);
+            logger.warn("Failed to deliver relay message: eventId={}",
+                    message.eventId(), exception);
 
-            relayMessageService.recordFailedAttempt(message.eventId(), errorMessage(exception),
-                                                    Instant.now()
-                                                            .plus(RETRY_DELAY), MAX_ATTEMPTS);
-
+            if (!relayDeliveryService.recordFailedAttempt(
+                    workerId, claim, errorMessage(exception),
+                    RETRY_DELAY_SECONDS, MAX_ATTEMPTS)) {
+                logger.warn("Relay claim lost before recording failure: eventId={}",
+                        message.eventId());
+            }
             return;
         }
 
-        relayMessageService.markDelivered(message.eventId(), Instant.now());
+        if (!relayDeliveryService.markDelivered(workerId, claim)) {
+            logger.warn("Relay claim lost before marking delivery: eventId={}",
+                    message.eventId());
+        }
     }
 
     private String errorMessage(RuntimeException exception) {
         String message = exception.getMessage();
+        String exceptionType = exception.getClass().getSimpleName();
 
         if (message == null || message.isBlank()) {
-            return exception.getClass()
-                    .getSimpleName();
+            return exceptionType;
         }
 
-        return exception.getClass()
-                .getSimpleName() + ": " + message;
+        return exceptionType + ": " + message;
     }
 }

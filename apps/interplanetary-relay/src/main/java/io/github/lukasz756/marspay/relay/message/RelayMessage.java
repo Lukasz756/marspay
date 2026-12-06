@@ -1,12 +1,6 @@
 package io.github.lukasz756.marspay.relay.message;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
-import jakarta.persistence.Version;
+import jakarta.persistence.*;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
@@ -121,51 +115,6 @@ public class RelayMessage {
         return new RelayMessage(eventId, source, destination, aggregateType, aggregateId, eventType, payload,
                                 availableAt);
     }
-
-    public void markDelivered(Instant deliveredAt) {
-        requirePendingStatus();
-
-        if (deliveredAt == null) {
-            throw new IllegalArgumentException("Delivered at must not be null");
-        }
-
-        this.attemptCount = Math.incrementExact(attemptCount);
-        this.status = RelayMessageStatus.DELIVERED;
-        this.deliveredAt = deliveredAt;
-        this.lastError = null;
-    }
-
-    public void recordFailedAttempt(String error, Instant nextAttemptAt, int maxAttempts) {
-        requirePendingStatus();
-
-        if (error == null || error.isBlank()) {
-            throw new IllegalArgumentException("Relay delivery error must not be blank");
-        }
-
-        if (nextAttemptAt == null) {
-            throw new IllegalArgumentException("Next attempt time must not be null");
-        }
-
-        if (maxAttempts <= 0) {
-            throw new IllegalArgumentException("Maximum attempts must be greater than 0");
-        }
-
-        this.attemptCount = Math.incrementExact(attemptCount);
-        this.lastError = error.trim();
-
-        if (attemptCount >= maxAttempts) {
-            this.status = RelayMessageStatus.FAILED;
-        } else {
-            this.availableAt = nextAttemptAt;
-        }
-    }
-
-    private void requirePendingStatus() {
-        if (status != RelayMessageStatus.PENDING) {
-            throw new IllegalStateException("Only pending relay messages can be delivered");
-        }
-    }
-
 
     public UUID getEventId() {
         return eventId;

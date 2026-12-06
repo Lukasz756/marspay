@@ -1,12 +1,6 @@
 package io.github.lukasz756.marspay.earth.inbox;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
-import jakarta.persistence.Version;
+import jakarta.persistence.*;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
@@ -51,6 +45,15 @@ public class InboxEvent {
 
     @Column(name = "last_error", columnDefinition = "TEXT")
     private String lastError;
+
+    @Column(name = "locked_by", length = 100)
+    private String lockedBy;
+
+    @Column(name = "locked_until")
+    private Instant lockedUntil;
+
+    @Column(name = "claim_token")
+    private UUID claimToken;
 
     @Version
     @Column(nullable = false)
@@ -110,47 +113,55 @@ public class InboxEvent {
     }
 
     public void markProcessed(Instant processedAt) {
-        requirePendingStatus();
+        requireProcessingStatus();
 
         if (processedAt == null) {
             throw new IllegalArgumentException("Processed at must not be null");
         }
 
-        this.attemptCount = Math.incrementExact(attemptCount);
-        this.status = InboxEventStatus.PROCESSED;
+        attemptCount = Math.incrementExact(attemptCount);
+        status = InboxEventStatus.PROCESSED;
         this.processedAt = processedAt;
-        this.lastError = null;
+        lastError = null;
+        clearClaim();
     }
 
     public void recordFailedAttempt(String error, Instant nextAttemptAt, int maxAttempts) {
-        requirePendingStatus();
+        requireProcessingStatus();
 
         if (error == null || error.isBlank()) {
             throw new IllegalArgumentException("Inbox error must not be blank");
         }
-
         if (nextAttemptAt == null) {
             throw new IllegalArgumentException("Next attempt time must not be null");
         }
-
         if (maxAttempts <= 0) {
             throw new IllegalArgumentException("Maximum attempts must be greater than 0");
         }
 
-        this.attemptCount = Math.incrementExact(attemptCount);
-        this.lastError = error.trim();
+        attemptCount = Math.incrementExact(attemptCount);
+        lastError = error.trim();
 
         if (attemptCount >= maxAttempts) {
-            this.status = InboxEventStatus.FAILED;
+            status = InboxEventStatus.FAILED;
         } else {
-            this.availableAt = nextAttemptAt;
+            status = InboxEventStatus.PENDING;
+            availableAt = nextAttemptAt;
+        }
+
+        clearClaim();
+    }
+
+    private void requireProcessingStatus() {
+        if (status != InboxEventStatus.PROCESSING) {
+            throw new IllegalStateException("Only processing inbox events can complete an attempt");
         }
     }
 
-    private void requirePendingStatus() {
-        if (status != InboxEventStatus.PENDING) {
-            throw new IllegalStateException("Only pending inbox events can be processed");
-        }
+    private void clearClaim() {
+        lockedBy = null;
+        lockedUntil = null;
+        claimToken = null;
     }
 
     public UUID getEventId() {

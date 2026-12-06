@@ -1,6 +1,7 @@
 package io.github.lukasz756.marspay.paymentnode.payment;
 
 import io.github.lukasz756.marspay.paymentnode.account.BalanceAccount;
+import io.github.lukasz756.marspay.paymentnode.inbox.InboxProcessor;
 import io.github.lukasz756.marspay.paymentnode.inbox.InboxService;
 import io.github.lukasz756.marspay.paymentnode.inbox.IncomingEventRequest;
 import io.github.lukasz756.marspay.paymentnode.inbox.PaymentResultPayload;
@@ -10,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -87,9 +89,19 @@ class PaymentInboxIT extends AbstractPaymentIT {
 
         assertThat(storedEvents).isEqualTo(1L);
 
-        inboxService.processEvent(eventId, Instant.now());
+        var lease = Duration.ofMinutes(2);
+        var first = inboxService.claimNext("mars-a", lease).orElseThrow();
+        assertThat(jdbcTemplate.update("""
+                UPDATE inbox_event SET locked_until = statement_timestamp() - interval '1 second'
+                WHERE event_id = ? AND locked_by = ?
+                """, eventId, "mars-a")).isEqualTo(1);
 
-        inboxService.processEvent(eventId, Instant.now());
+        var current = inboxService.claimNext("mars-b", lease).orElseThrow();
+        assertThat(inboxService.processClaim(first)).isFalse();
+        assertThat(inboxService.recordFailedAttempt(
+                first, "late failure", Instant.now().plusSeconds(30), 5)).isFalse();
+        assertThat(inboxService.processClaim(current)).isTrue();
+        assertThat(inboxService.processClaim(current)).isFalse();
 
         mockMvc.perform(get("/api/payments/{paymentId}", payment.getId()))
                 .andExpect(status().isOk())
@@ -142,7 +154,7 @@ class PaymentInboxIT extends AbstractPaymentIT {
                                 .content(objectMapper.writeValueAsBytes(request)))
                 .andExpect(status().isAccepted());
 
-        inboxService.processEvent(eventId, Instant.now());
+        new InboxProcessor(inboxService).processReadyEvents();
 
         mockMvc.perform(get("/api/payments/{paymentId}", payment.getId()))
                 .andExpect(status().isOk())

@@ -1,9 +1,11 @@
 package io.github.lukasz756.marspay.paymentnode.payment;
 
 import io.github.lukasz756.marspay.paymentnode.account.BalanceAccount;
+import io.github.lukasz756.marspay.paymentnode.inbox.InboxProcessor;
 import io.github.lukasz756.marspay.paymentnode.inbox.InboxService;
 import io.github.lukasz756.marspay.paymentnode.inbox.IncomingEventRequest;
 import io.github.lukasz756.marspay.paymentnode.inbox.PaymentResultPayload;
+import io.github.lukasz756.marspay.paymentnode.ledger.LedgerEntryResponse;
 import io.github.lukasz756.marspay.paymentnode.ledger.LedgerService;
 import io.github.lukasz756.marspay.paymentnode.ledger.LedgerTransactionResponse;
 import io.github.lukasz756.marspay.paymentnode.ledger.LedgerTransactionType;
@@ -122,7 +124,7 @@ class PaymentLifecycleIT extends AbstractPaymentIT {
 
             long total = transaction.entries()
                     .stream()
-                    .mapToLong(entry -> entry.amountMinor())
+                    .mapToLong(LedgerEntryResponse::amountMinor)
                     .sum();
 
             assertThat(total).isZero();
@@ -140,16 +142,21 @@ class PaymentLifecycleIT extends AbstractPaymentIT {
                                                                 paymentId, eventType,
                                                                 objectMapper.valueToTree(payload));
 
+        byte[] body = objectMapper.writeValueAsBytes(request);
+        var processor = new InboxProcessor(inboxService);
+
         mockMvc.perform(post("/internal/relay/events").contentType(MediaType.APPLICATION_JSON)
-                                .with(relayJwt())
-                                .content(objectMapper.writeValueAsBytes(request))
-                                .header(
-                                        "Idempotency-Key",
-                                        "lifecycle-capture-" + UUID.randomUUID()
-                                ))
+                        .with(relayJwt()).content(body))
                 .andExpect(status().isAccepted())
                 .andExpect(header().string("Inbox-Duplicate", "false"));
+        processor.processReadyEvents();
 
-        inboxService.processEvent(eventId, Instant.now());
+        if ("PAYMENT_CAPTURED".equals(eventType)) {
+            mockMvc.perform(post("/internal/relay/events").contentType(MediaType.APPLICATION_JSON)
+                            .with(relayJwt()).content(body))
+                    .andExpect(status().isAccepted())
+                    .andExpect(header().string("Inbox-Duplicate", "true"));
+            processor.processReadyEvents();
+        }
     }
 }

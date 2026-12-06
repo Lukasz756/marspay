@@ -6,3 +6,11 @@ databaseChangeLog:
   - include:
       file: changes/002-create-outbox-event.yaml
       relativeToChangelogFile: true
+
+  - include:
+      file: changes/003-add-inbox-claim-lease.yaml
+      relativeToChangelogFile: true
+
+  - include:
+      file: changes/004-add-outbox-claim-lease.yaml
+      relativeToChangelogFile: true

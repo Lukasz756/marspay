@@ -1,7 +1,8 @@
 package io.github.lukasz756.marspay.relay.delivery;
 
+import io.github.lukasz756.marspay.relay.message.ClaimedRelayMessage;
 import io.github.lukasz756.marspay.relay.message.RelayDeliveryMessage;
-import io.github.lukasz756.marspay.relay.message.RelayMessageService;
+import io.github.lukasz756.marspay.relay.message.RelayDeliveryService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -9,134 +10,111 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.InstanceOfAssertFactories.TEMPORAL;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class RelayDispatcherTest {
 
-    @Mock
-    private RelayMessageService relayMessageService;
+    private static final Duration LEASE = Duration.ofMinutes(2);
 
     @Mock
-    private RelayTransport relayTransport;
+    private RelayDeliveryService deliveryService;
+
+    @Mock
+    private RelayTransport transport;
 
     private RelayDispatcher dispatcher;
 
     @BeforeEach
     void setUp() {
-        dispatcher = new RelayDispatcher(
-                relayMessageService,
-                relayTransport
-        );
+        dispatcher = new RelayDispatcher(deliveryService, transport);
     }
 
     @Test
-    void shouldDeliverReadyMessageAndMarkItAsDelivered() {
-        var eventId = UUID.randomUUID();
-
-        var message = new RelayDeliveryMessage(
-                eventId,
-                "MARS_PAYMENT_NODE",
-                "EARTH_PAYMENT_SERVICE",
-                "PAYMENT",
-                UUID.randomUUID(),
-                "PAYMENT_CREATED",
-                """
-                {
-                  "schemaVersion": 1
-                }
-                """,
-                Instant.now()
-        );
-
-        when(relayMessageService.findReadyMessages(any(Instant.class)))
-                .thenReturn(List.of(message));
-
-        Instant beforeDispatch = Instant.now();
+    void deliversClaimedMessageAndRecordsSuccessWithTheSameWorker() {
+        ClaimedRelayMessage claim = claimedMessage();
+        givenOneClaim(claim);
+        when(deliveryService.markDelivered(anyString(), eq(claim))).thenReturn(true);
 
         dispatcher.dispatchReadyMessages();
 
-        Instant afterDispatch = Instant.now();
+        var worker = ArgumentCaptor.forClass(String.class);
+        var order = inOrder(deliveryService, transport);
+        order.verify(deliveryService).claimNext(worker.capture(), eq(LEASE));
+        order.verify(transport).deliver(claim.message());
+        order.verify(deliveryService).markDelivered(worker.getValue(), claim);
+        order.verify(deliveryService).claimNext(worker.getValue(), LEASE);
 
-        verify(relayTransport).deliver(message);
-
-        var deliveredAtCaptor = ArgumentCaptor.forClass(Instant.class);
-
-        verify(relayMessageService).markDelivered(
-                eq(eventId),
-                deliveredAtCaptor.capture()
-        );
-
-        assertThat(deliveredAtCaptor.getValue())
-                .isBetween(beforeDispatch, afterDispatch);
-
-        verify(relayMessageService, never()).recordFailedAttempt(
-                any(),
-                any(),
-                any(),
-                any(Integer.class)
-        );
+        assertThat(worker.getValue()).isNotBlank();
+        verify(deliveryService, never())
+                .recordFailedAttempt(anyString(), any(), anyString(), eq(30L), eq(5));
     }
 
     @Test
-    void recordsFailedAttemptWhenDeliveryFails() {
-        var eventId = UUID.randomUUID();
-
-        var message = new RelayDeliveryMessage(
-                eventId,
-                "MARS_PAYMENT_NODE",
-                "EARTH_PAYMENT_SERVICE",
-                "PAYMENT",
-                UUID.randomUUID(),
-                "PAYMENT_CREATED",
-                """
-                {
-                  "schemaVersion": 1
-                }
-                """,
-                Instant.now()
-        );
-
-        when(relayMessageService.findReadyMessages(any(Instant.class)))
-                .thenReturn(List.of(message));
-
+    void recordsTransportFailureWithTheSameWorkerAndClaim() {
+        ClaimedRelayMessage claim = claimedMessage();
+        givenOneClaim(claim);
         doThrow(new RuntimeException("connection timeout"))
-                .when(relayTransport)
-                .deliver(message);
-
-        var beforeDispatch = Instant.now();
+                .when(transport).deliver(claim.message());
+        when(deliveryService.recordFailedAttempt(
+                anyString(), eq(claim), eq("RuntimeException: connection timeout"),
+                eq(30L), eq(5)
+        )).thenReturn(true);
 
         dispatcher.dispatchReadyMessages();
 
-        var afterDispatch = Instant.now();
+        var worker = ArgumentCaptor.forClass(String.class);
+        var order = inOrder(deliveryService, transport);
+        order.verify(deliveryService).claimNext(worker.capture(), eq(LEASE));
+        order.verify(transport).deliver(claim.message());
+        order.verify(deliveryService).recordFailedAttempt(
+                worker.getValue(), claim, "RuntimeException: connection timeout", 30L, 5);
+        order.verify(deliveryService).claimNext(worker.getValue(), LEASE);
 
-        verify(relayTransport).deliver(message);
+        verify(deliveryService, never()).markDelivered(anyString(), any());
+    }
 
-        var nextAttemptAtCaptor = ArgumentCaptor.forClass(Instant.class);
+    @Test
+    void stopsWhenThereIsNoMessageToClaim() {
+        when(deliveryService.claimNext(anyString(), eq(LEASE))).thenReturn(Optional.empty());
 
-        verify(relayMessageService).recordFailedAttempt(
-                eq(eventId),
-                eq("RuntimeException: connection timeout"),
-                nextAttemptAtCaptor.capture(),
-                eq(5)
+        dispatcher.dispatchReadyMessages();
+
+        verify(deliveryService).claimNext(anyString(), eq(LEASE));
+        verifyNoInteractions(transport);
+    }
+
+    private void givenOneClaim(ClaimedRelayMessage claim) {
+        when(deliveryService.claimNext(anyString(), eq(LEASE)))
+                .thenReturn(Optional.of(claim), Optional.empty());
+    }
+
+    private ClaimedRelayMessage claimedMessage() {
+        var message = new RelayDeliveryMessage(
+                UUID.randomUUID(),
+                "MARS_PAYMENT_NODE",
+                "EARTH_PAYMENT_SERVICE",
+                "PAYMENT",
+                UUID.randomUUID(),
+                "PAYMENT_CREATED",
+                "{\"schemaVersion\":1}",
+                Instant.parse("2035-01-10T12:00:00Z")
         );
 
-        assertThat(nextAttemptAtCaptor.getValue())
-                .isBetween(
-                        beforeDispatch.plusSeconds(30),
-                        afterDispatch.plusSeconds(30)
-                );
-
-        verify(relayMessageService, never()).markDelivered(
-                any(),
-                any()
-        );
+        return new ClaimedRelayMessage(message, UUID.randomUUID());
     }
 }

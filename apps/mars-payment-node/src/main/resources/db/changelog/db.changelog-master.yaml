@@ -46,3 +46,7 @@ databaseChangeLog:
   - include:
       file: changes/012-add-outbox-claim-lease.yaml
       relativeToChangelogFile: true
+
+  - include:
+      file: changes/013-add-inbox-claim-lease.yaml
+      relativeToChangelogFile: true
