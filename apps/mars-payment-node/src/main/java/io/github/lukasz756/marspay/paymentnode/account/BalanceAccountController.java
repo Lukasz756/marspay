@@ -58,6 +58,10 @@ public class BalanceAccountController {
         return ResponseEntity.ok(response);
     }
 
+    /**
+     * @deprecated Manual credits are being retired once balances are synchronized from Earth subaccounts.
+     */
+    @Deprecated
     @PostMapping("/api/balance-accounts/{balanceAccountId}/credits")
     public ResponseEntity<String> creditBalanceAccount(
             @PathVariable UUID balanceAccountId,
@@ -95,6 +99,10 @@ public class BalanceAccountController {
         return responseBuilder.body(result.responseBody());
     }
 
+    /**
+     * @deprecated Retained to read historical manual credits and direct balance transfers.
+     */
+    @Deprecated
     @GetMapping("/api/balance-accounts/{balanceAccountId}/operations")
     public ResponseEntity<List<BalanceOperationResponse>> getBalanceOperations(@PathVariable UUID balanceAccountId) {
         List<BalanceOperationResponse> response =

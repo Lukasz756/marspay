@@ -8,6 +8,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
 
+/**
+ * @deprecated Retained to read historical manual credits and direct balance transfers.
+ */
+@Deprecated
 @RestController
 @RequestMapping("/api/balance-operations")
 public class BalanceOperationController {

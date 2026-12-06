@@ -11,6 +11,10 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class PaymentExceptionHandler {
 
+    /**
+     * @deprecated Used only by the direct balance transfer API.
+     */
+    @Deprecated(forRemoval = true)
     @ExceptionHandler(BalanceTransferAlreadyExistsException.class)
     ProblemDetail handleBalanceTransferAlreadyExists(BalanceTransferAlreadyExistsException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
@@ -20,6 +24,10 @@ public class PaymentExceptionHandler {
         return problem;
     }
 
+    /**
+     * @deprecated Used only by the direct balance transfer API.
+     */
+    @Deprecated(forRemoval = true)
     @ExceptionHandler(BalanceTransferCurrencyMismatchException.class)
     ProblemDetail handleBalanceTransferCurrencyMismatch(BalanceTransferCurrencyMismatchException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
@@ -29,6 +37,10 @@ public class PaymentExceptionHandler {
         return problem;
     }
 
+    /**
+     * @deprecated Used only by the direct balance transfer API.
+     */
+    @Deprecated(forRemoval = true)
     @ExceptionHandler(BalanceTransferNotFoundException.class)
     ProblemDetail handleBalanceTransferNotFound(BalanceTransferNotFoundException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());
@@ -38,6 +50,10 @@ public class PaymentExceptionHandler {
         return problem;
     }
 
+    /**
+     * @deprecated Used only by the direct balance transfer API.
+     */
+    @Deprecated(forRemoval = true)
     @ExceptionHandler(BalanceTransferSameAccountException.class)
     ProblemDetail handleBalanceTransferSameAccount(BalanceTransferSameAccountException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());

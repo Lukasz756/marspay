@@ -89,6 +89,10 @@ public class BalanceOperation {
                                     availableBalanceAfterMinor, reservedBalanceAfterMinor, null);
     }
 
+    /**
+     * @deprecated Used only to record direct balance transfers.
+     */
+    @Deprecated(forRemoval = true)
     public static BalanceOperation transferCredit(UUID transferId, UUID balanceAccountId, long amountMinor,
                                                   String reference, long availableBalanceAfterMinor,
                                                   long reservedBalanceAfterMinor) {
@@ -98,6 +102,10 @@ public class BalanceOperation {
                                     availableBalanceAfterMinor, reservedBalanceAfterMinor, transferId);
     }
 
+    /**
+     * @deprecated Used only to record direct balance transfers.
+     */
+    @Deprecated(forRemoval = true)
     public static BalanceOperation transferDebit(UUID transferId, UUID balanceAccountId, long amountMinor,
                                                  String reference, long availableBalanceAfterMinor,
                                                  long reservedBalanceAfterMinor) {

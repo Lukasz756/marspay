@@ -66,6 +66,10 @@ public class AccountService {
         return balanceAccountRepository.findAllByAccountHolderIdOrderByCurrencyAsc(accountHolderId);
     }
 
+    /**
+     * @deprecated Manual credits are being retired once balances are synchronized from Earth subaccounts.
+     */
+    @Deprecated
     @Transactional
     public BalanceOperation creditBalanceAccount(UUID balanceAccountId, long amountMinor, String reference) {
         BalanceAccount balanceAccount = requireBalanceAccount(balanceAccountId);

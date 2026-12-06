@@ -14,6 +14,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * @deprecated Direct balance transfers are being retired. Use the payment lifecycle for sales and refunds.
+ */
+@Deprecated(forRemoval = true)
 @Service
 public class BalanceTransferService {
 

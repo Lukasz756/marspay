@@ -101,6 +101,10 @@ public class BalanceAccount {
         }
     }
 
+    /**
+     * @deprecated Used only to debit the source account of a direct balance transfer.
+     */
+    @Deprecated(forRemoval = true)
     public void debit(long amountMinor) {
         if (status != BalanceAccountStatus.ACTIVE) {
             throw new BalanceAccountNotActiveException(id);

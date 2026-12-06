@@ -7,6 +7,10 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.UUID;
 
+/**
+ * @deprecated Manual credits are being retired once balances are synchronized from Earth subaccounts.
+ */
+@Deprecated
 @Service
 public class IdempotentBalanceCreditService {
 

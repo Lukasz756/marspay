@@ -11,6 +11,10 @@ import org.springframework.web.bind.annotation.*;
 import java.net.URI;
 import java.util.UUID;
 
+/**
+ * @deprecated Direct balance transfers are being retired. Use the payment lifecycle for sales and refunds.
+ */
+@Deprecated(forRemoval = true)
 @RestController
 @RequestMapping("/api/balance-transfers")
 public class BalanceTransferController {

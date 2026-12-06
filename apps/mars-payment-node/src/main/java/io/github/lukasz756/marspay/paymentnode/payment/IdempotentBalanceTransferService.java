@@ -8,6 +8,10 @@ import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
+/**
+ * @deprecated Direct balance transfers are being retired. Use the payment lifecycle for sales and refunds.
+ */
+@Deprecated(forRemoval = true)
 @Service
 public class IdempotentBalanceTransferService {
 

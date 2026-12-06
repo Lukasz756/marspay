@@ -9,6 +9,10 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.UUID;
 
+/**
+ * @deprecated Direct balance transfers are being retired. Use the payment lifecycle for sales and refunds.
+ */
+@Deprecated(forRemoval = true)
 @Entity
 @Table(name = "balance_transfer")
 public class BalanceTransfer {
