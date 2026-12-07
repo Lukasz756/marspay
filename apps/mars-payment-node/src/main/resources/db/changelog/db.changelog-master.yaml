@@ -50,3 +50,7 @@ databaseChangeLog:
   - include:
       file: changes/013-add-inbox-claim-lease.yaml
       relativeToChangelogFile: true
+
+  - include:
+      file: changes/014-add-payment-local-processing.yaml
+      relativeToChangelogFile: true

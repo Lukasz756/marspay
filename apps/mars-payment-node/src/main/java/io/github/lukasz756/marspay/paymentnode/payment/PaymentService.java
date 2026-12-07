@@ -72,9 +72,7 @@ public class PaymentService {
 
     @Transactional
     public Payment requestAuthorization(UUID paymentId) {
-        Payment payment =
-                paymentRepository.findById(paymentId)
-                        .orElseThrow(() -> new PaymentNotFoundException(paymentId));
+        Payment payment = getPaymentForUpdate(paymentId);
 
         BalanceAccount sourceAccount =
                 balanceAccountRepository.findById(payment.getSourceBalanceAccountId())
@@ -98,37 +96,39 @@ public class PaymentService {
 
     @Transactional
     public Payment confirmAuthorization(UUID paymentId) {
-        Payment payment =
-                paymentRepository.findById(paymentId)
-                        .orElseThrow(() -> new PaymentNotFoundException(paymentId));
+        Payment payment = getPaymentForUpdate(paymentId);
+        if (!payment.isAwaitingEarthAuthorization()) {
+            return payment;
+        }
 
         payment.confirmAuthorization();
 
         recordOperation(payment, PaymentOperationType.AUTHORIZATION_CONFIRMED);
+        switch (payment.getStatus()) {
+            case CAPTURE_PENDING -> outboxService.recordPaymentEvent(payment, OutboxEventType.PAYMENT_CAPTURE_REQUESTED);
+            case CANCEL_PENDING -> outboxService.recordPaymentEvent(payment, OutboxEventType.PAYMENT_CANCEL_REQUESTED);
+            default -> {
+            }
+        }
 
         return payment;
     }
 
     @Transactional
     public Payment declineAuthorization(UUID paymentId, String processingReason) {
-        Payment payment =
-                paymentRepository.findById(paymentId)
-                        .orElseThrow(() -> new PaymentNotFoundException(paymentId));
-
-        BalanceAccount sourceAccount =
-                balanceAccountRepository.findById(payment.getSourceBalanceAccountId())
-                        .orElseThrow(() -> new BalanceAccountNotFoundException(payment.getSourceBalanceAccountId()));
+        Payment payment = getPaymentForUpdate(paymentId);
+        if (!payment.isAwaitingEarthAuthorization()) {
+            return payment;
+        }
 
         payment.declineAuthorization(processingReason);
-        sourceAccount.releaseReserved(payment.getAmountMinor());
-
         recordOperation(payment, PaymentOperationType.AUTHORIZATION_DECLINED, payment.getProcessingReason());
 
-        ledgerService.recordPaymentMovement(payment.getId(), LedgerTransactionType.PAYMENT_AUTHORIZATION_DECLINED,
-                                            payment.getCurrency(), payment.getReference(), sourceAccount.getId(),
-                                            LedgerBalanceBucket.RESERVED,
-                                            sourceAccount.getId(), LedgerBalanceBucket.AVAILABLE,
-                                            payment.getAmountMinor());
+        if (payment.getStatus() == PaymentStatus.CANCELLED) {
+            recordOperation(payment, PaymentOperationType.CANCEL_CONFIRMED);
+        } else {
+            releaseSourceReservation(payment, LedgerTransactionType.PAYMENT_AUTHORIZATION_DECLINED);
+        }
 
         return payment;
     }
@@ -141,24 +141,25 @@ public class PaymentService {
 
     @Transactional
     public Payment requestCapture(UUID paymentId) {
-        Payment payment =
-                paymentRepository.findById(paymentId)
-                        .orElseThrow(() -> new PaymentNotFoundException(paymentId));
+        Payment payment = getPaymentForUpdate(paymentId);
 
         payment.requestCapture();
 
         recordOperation(payment, PaymentOperationType.CAPTURE_REQUESTED);
 
-        outboxService.recordPaymentEvent(payment, OutboxEventType.PAYMENT_CAPTURE_REQUESTED);
+        if (!payment.isAwaitingEarthAuthorization()) {
+            outboxService.recordPaymentEvent(payment, OutboxEventType.PAYMENT_CAPTURE_REQUESTED);
+        }
 
         return payment;
     }
 
     @Transactional
     public Payment confirmCapture(UUID paymentId) {
-        Payment payment =
-                paymentRepository.findById(paymentId)
-                        .orElseThrow(() -> new PaymentNotFoundException(paymentId));
+        Payment payment = getPaymentForUpdate(paymentId);
+        if (payment.getStatus() != PaymentStatus.CAPTURE_PENDING || payment.isAwaitingEarthAuthorization()) {
+            return payment;
+        }
 
         BalanceAccount sourceAccount =
                 balanceAccountRepository.findById(payment.getSourceBalanceAccountId())
@@ -185,61 +186,59 @@ public class PaymentService {
 
     @Transactional
     public Payment failCapture(UUID paymentId, String processingReason) {
-        Payment payment =
-                paymentRepository.findById(paymentId)
-                        .orElseThrow(() -> new PaymentNotFoundException(paymentId));
+        Payment payment = getPaymentForUpdate(paymentId);
+        if (payment.getStatus() != PaymentStatus.CAPTURE_PENDING || payment.isAwaitingEarthAuthorization()) {
+            return payment;
+        }
 
         payment.failCapture(processingReason);
 
         recordOperation(payment, PaymentOperationType.CAPTURE_FAILED, payment.getProcessingReason());
+        releaseSourceReservation(payment, LedgerTransactionType.PAYMENT_CAPTURE_FAILED);
 
         return payment;
     }
 
     @Transactional
     public Payment requestCancel(UUID paymentId) {
-        Payment payment =
-                paymentRepository.findById(paymentId)
-                        .orElseThrow(() -> new PaymentNotFoundException(paymentId));
+        Payment payment = getPaymentForUpdate(paymentId);
 
         payment.requestCancel();
 
         recordOperation(payment, PaymentOperationType.CANCEL_REQUESTED);
+        releaseSourceReservation(payment, LedgerTransactionType.PAYMENT_CANCEL);
 
-        outboxService.recordPaymentEvent(payment, OutboxEventType.PAYMENT_CANCEL_REQUESTED);
+        if (!payment.isAwaitingEarthAuthorization()) {
+            outboxService.recordPaymentEvent(payment, OutboxEventType.PAYMENT_CANCEL_REQUESTED);
+        }
 
         return payment;
     }
 
     @Transactional
     public Payment confirmCancel(UUID paymentId) {
-        Payment payment =
-                paymentRepository.findById(paymentId)
-                        .orElseThrow(() -> new PaymentNotFoundException(paymentId));
-
-        BalanceAccount sourceAccount =
-                balanceAccountRepository.findById(payment.getSourceBalanceAccountId())
-                        .orElseThrow(() -> new BalanceAccountNotFoundException(payment.getSourceBalanceAccountId()));
+        Payment payment = getPaymentForUpdate(paymentId);
+        if (payment.getStatus() != PaymentStatus.CANCEL_PENDING || payment.isAwaitingEarthAuthorization()) {
+            return payment;
+        }
 
         payment.confirmCancel();
-        sourceAccount.releaseReserved(payment.getAmountMinor());
-
         recordOperation(payment, PaymentOperationType.CANCEL_CONFIRMED);
 
-        ledgerService.recordPaymentMovement(payment.getId(), LedgerTransactionType.PAYMENT_CANCEL,
-                                            payment.getCurrency(), payment.getReference(), sourceAccount.getId(),
-                                            LedgerBalanceBucket.RESERVED,
-                                            sourceAccount.getId(), LedgerBalanceBucket.AVAILABLE,
-                                            payment.getAmountMinor());
+        if (!payment.isCancelReleasedLocally()) {
+            releaseSourceReservation(payment, LedgerTransactionType.PAYMENT_CANCEL);
+        }
 
         return payment;
     }
 
     @Transactional
     public Payment failCancel(UUID paymentId, String processingReason) {
-        Payment payment =
-                paymentRepository.findById(paymentId)
-                        .orElseThrow(() -> new PaymentNotFoundException(paymentId));
+        Payment payment = getPaymentForUpdate(paymentId);
+        if (payment.getStatus() != PaymentStatus.CANCEL_PENDING || payment.isAwaitingEarthAuthorization()
+                || payment.getProcessingReason() != null) {
+            return payment;
+        }
 
         payment.failCancel(processingReason);
 
@@ -323,6 +322,21 @@ public class PaymentService {
         }
 
         return paymentOperationRepository.findAllByPaymentIdOrderByCreatedAtAsc(paymentId);
+    }
+
+    private Payment getPaymentForUpdate(UUID paymentId) {
+        return paymentRepository.findByIdForUpdate(paymentId)
+                .orElseThrow(() -> new PaymentNotFoundException(paymentId));
+    }
+
+    private void releaseSourceReservation(Payment payment, LedgerTransactionType type) {
+        UUID accountId = payment.getSourceBalanceAccountId();
+        BalanceAccount sourceAccount = balanceAccountRepository.findById(accountId)
+                .orElseThrow(() -> new BalanceAccountNotFoundException(accountId));
+        sourceAccount.releaseReserved(payment.getAmountMinor());
+        ledgerService.recordPaymentMovement(payment.getId(), type, payment.getCurrency(), payment.getReference(),
+                                            accountId, LedgerBalanceBucket.RESERVED,
+                                            accountId, LedgerBalanceBucket.AVAILABLE, payment.getAmountMinor());
     }
 
     private void recordOperation(Payment payment, PaymentOperationType type) {

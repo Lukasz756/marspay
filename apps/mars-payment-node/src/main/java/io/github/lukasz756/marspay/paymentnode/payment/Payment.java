@@ -42,6 +42,12 @@ public class Payment {
     @Column(name = "processing_reason", length = 100)
     private String processingReason;
 
+    @Column(name = "awaiting_earth_authorization", nullable = false)
+    private boolean awaitingEarthAuthorization;
+
+    @Column(name = "cancel_released_locally", nullable = false)
+    private boolean cancelReleasedLocally;
+
     @Version
     @Column(nullable = false)
     private long version;
@@ -106,10 +112,12 @@ public class Payment {
     }
 
     public void requestCapture() {
-        if (status != PaymentStatus.AUTHORIZED) {
-            throw new PaymentInvalidStatusException(id, status, PaymentStatus.AUTHORIZED);
+        if (status != PaymentStatus.AUTHORIZED && status != PaymentStatus.AUTHORIZATION_PENDING) {
+            throw new PaymentInvalidStatusException(id, status, PaymentStatus.AUTHORIZATION_PENDING,
+                                                    PaymentStatus.AUTHORIZED);
         }
 
+        awaitingEarthAuthorization = status == PaymentStatus.AUTHORIZATION_PENDING;
         processingReason = null;
         status = PaymentStatus.CAPTURE_PENDING;
     }
@@ -129,14 +137,17 @@ public class Payment {
         }
 
         processingReason = normalizeFailureReason(reason);
-        status = PaymentStatus.AUTHORIZED;
+        status = PaymentStatus.CAPTURE_FAILED;
     }
 
     public void requestCancel() {
-        if (status != PaymentStatus.AUTHORIZED) {
-            throw new PaymentInvalidStatusException(id, status, PaymentStatus.AUTHORIZED);
+        if (status != PaymentStatus.AUTHORIZED && status != PaymentStatus.AUTHORIZATION_PENDING) {
+            throw new PaymentInvalidStatusException(id, status, PaymentStatus.AUTHORIZATION_PENDING,
+                                                    PaymentStatus.AUTHORIZED);
         }
 
+        awaitingEarthAuthorization = status == PaymentStatus.AUTHORIZATION_PENDING;
+        cancelReleasedLocally = true;
         processingReason = null;
         status = PaymentStatus.CANCEL_PENDING;
     }
@@ -156,7 +167,9 @@ public class Payment {
         }
 
         processingReason = normalizeFailureReason(reason);
-        status = PaymentStatus.AUTHORIZED;
+        if (!cancelReleasedLocally) {
+            status = PaymentStatus.AUTHORIZED;
+        }
     }
 
     public void requestRefund() {
@@ -196,21 +209,33 @@ public class Payment {
     }
 
     public void confirmAuthorization() {
-        if (status != PaymentStatus.AUTHORIZATION_PENDING) {
+        if (!isAwaitingEarthAuthorization()) {
             throw new PaymentInvalidStatusException(id, status, PaymentStatus.AUTHORIZATION_PENDING);
         }
 
+        awaitingEarthAuthorization = false;
         processingReason = null;
-        status = PaymentStatus.AUTHORIZED;
+        if (status == PaymentStatus.AUTHORIZATION_PENDING) {
+            status = PaymentStatus.AUTHORIZED;
+        }
     }
 
     public void declineAuthorization(String reason) {
-        if (status != PaymentStatus.AUTHORIZATION_PENDING) {
+        if (!isAwaitingEarthAuthorization()) {
             throw new PaymentInvalidStatusException(id, status, PaymentStatus.AUTHORIZATION_PENDING);
         }
 
         processingReason = normalizeFailureReason(reason);
-        status = PaymentStatus.DECLINED;
+        awaitingEarthAuthorization = false;
+        status = status == PaymentStatus.CANCEL_PENDING ? PaymentStatus.CANCELLED : PaymentStatus.DECLINED;
+    }
+
+    boolean isAwaitingEarthAuthorization() {
+        return status == PaymentStatus.AUTHORIZATION_PENDING || awaitingEarthAuthorization;
+    }
+
+    boolean isCancelReleasedLocally() {
+        return cancelReleasedLocally;
     }
 
     private String normalizeFailureReason(String reason) {
