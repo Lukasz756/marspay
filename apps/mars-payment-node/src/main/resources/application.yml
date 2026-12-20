@@ -32,3 +32,19 @@ spring:
 
   liquibase:
     change-log: classpath:/db/changelog/db.changelog-master.yaml
+
+marspay:
+  inbox:
+    processor:
+      fixed-delay: 5s
+      lease-duration: 2m
+      retry-delay: 30s
+      max-records-per-run: 50
+      max-attempts: 5
+  outbox:
+    publisher:
+      fixed-delay: 5s
+      lease-duration: 60s
+      retry-delay: 30s
+      batch-size: 50
+      max-attempts: 5

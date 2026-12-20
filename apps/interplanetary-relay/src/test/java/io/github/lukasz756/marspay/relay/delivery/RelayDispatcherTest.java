@@ -17,19 +17,23 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class RelayDispatcherTest {
 
-    private static final Duration LEASE = Duration.ofMinutes(2);
+    private static final Duration LEASE = Duration.ofSeconds(37);
 
     @Mock
     private RelayDeliveryService deliveryService;
@@ -41,7 +45,10 @@ class RelayDispatcherTest {
 
     @BeforeEach
     void setUp() {
-        dispatcher = new RelayDispatcher(deliveryService, transport);
+        var properties = new RelayDispatcherProperties(
+                Duration.ofSeconds(2), LEASE, Duration.ofSeconds(11), 3, 4
+        );
+        dispatcher = new RelayDispatcher(deliveryService, transport, properties);
     }
 
     @Test
@@ -61,7 +68,7 @@ class RelayDispatcherTest {
 
         assertThat(worker.getValue()).isNotBlank();
         verify(deliveryService, never())
-                .recordFailedAttempt(anyString(), any(), anyString(), eq(30L), eq(5));
+                .recordFailedAttempt(anyString(), any(), any(), anyLong(), anyInt());
     }
 
     @Test
@@ -72,7 +79,7 @@ class RelayDispatcherTest {
                 .when(transport).deliver(claim.message());
         when(deliveryService.recordFailedAttempt(
                 anyString(), eq(claim), eq("RuntimeException: connection timeout"),
-                eq(30L), eq(5)
+                eq(11L), eq(4)
         )).thenReturn(true);
 
         dispatcher.dispatchReadyMessages();
@@ -82,7 +89,7 @@ class RelayDispatcherTest {
         order.verify(deliveryService).claimNext(worker.capture(), eq(LEASE));
         order.verify(transport).deliver(claim.message());
         order.verify(deliveryService).recordFailedAttempt(
-                worker.getValue(), claim, "RuntimeException: connection timeout", 30L, 5);
+                worker.getValue(), claim, "RuntimeException: connection timeout", 11L, 4);
         order.verify(deliveryService).claimNext(worker.getValue(), LEASE);
 
         verify(deliveryService, never()).markDelivered(anyString(), any());
@@ -96,6 +103,27 @@ class RelayDispatcherTest {
 
         verify(deliveryService).claimNext(anyString(), eq(LEASE));
         verifyNoInteractions(transport);
+    }
+
+    @Test
+    void stopsAfterTheConfiguredRecordLimitEvenWhenMoreMessagesAreReady() {
+        var first = claimedMessage();
+        var second = claimedMessage();
+        var third = claimedMessage();
+        var extra = claimedMessage();
+        when(deliveryService.claimNext(anyString(), eq(LEASE))).thenReturn(
+                Optional.of(first), Optional.of(second), Optional.of(third),
+                Optional.of(extra), Optional.empty()
+        );
+        when(deliveryService.markDelivered(anyString(), any())).thenReturn(true);
+
+        dispatcher.dispatchReadyMessages();
+
+        verify(deliveryService, times(3)).claimNext(anyString(), eq(LEASE));
+        verify(transport).deliver(first.message());
+        verify(transport).deliver(second.message());
+        verify(transport).deliver(third.message());
+        verifyNoMoreInteractions(transport);
     }
 
     private void givenOneClaim(ClaimedRelayMessage claim) {

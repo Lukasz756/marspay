@@ -2,6 +2,7 @@ package io.github.lukasz756.marspay.paymentnode.payment;
 
 import io.github.lukasz756.marspay.paymentnode.account.BalanceAccount;
 import io.github.lukasz756.marspay.paymentnode.inbox.InboxProcessor;
+import io.github.lukasz756.marspay.paymentnode.inbox.InboxProcessorProperties;
 import io.github.lukasz756.marspay.paymentnode.inbox.InboxService;
 import io.github.lukasz756.marspay.paymentnode.inbox.IncomingEventRequest;
 import io.github.lukasz756.marspay.paymentnode.inbox.PaymentResultPayload;
@@ -154,7 +155,10 @@ class PaymentInboxIT extends AbstractPaymentIT {
                                 .content(objectMapper.writeValueAsBytes(request)))
                 .andExpect(status().isAccepted());
 
-        new InboxProcessor(inboxService).processReadyEvents();
+        var properties = new InboxProcessorProperties(
+                Duration.ofSeconds(2), Duration.ofSeconds(37), Duration.ofMillis(11500), 3, 4
+        );
+        new InboxProcessor(inboxService, properties).processReadyEvents();
 
         mockMvc.perform(get("/api/payments/{paymentId}", payment.getId()))
                 .andExpect(status().isOk())

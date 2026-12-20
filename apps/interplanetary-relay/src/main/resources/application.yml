@@ -36,3 +36,12 @@ spring:
 
 server:
   port: 8081
+
+marspay:
+  relay:
+    dispatcher:
+      fixed-delay: 5s
+      lease-duration: 2m
+      retry-delay: 30s
+      max-records-per-run: 50
+      max-attempts: 5

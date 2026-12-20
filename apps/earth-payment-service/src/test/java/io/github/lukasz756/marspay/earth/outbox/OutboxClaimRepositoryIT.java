@@ -123,7 +123,7 @@ class OutboxClaimRepositoryIT {
     private OutboxService outboxService;
 
     @Test
-    void publisherRetriesTransportFailureAndStopsAfterFifthAttempt() {
+    void publisherRetriesTransportFailureAndStopsAtTheConfiguredAttemptLimit() {
         var event = events.saveAndFlush(OutboxEvent.pendingPayment(
                 UUID.randomUUID(), OutboxEventType.PAYMENT_AUTHORIZED, "{}"));
         UUID eventId = event.getId();
@@ -133,19 +133,22 @@ class OutboxClaimRepositoryIT {
             sentIds.add(message.eventId());
             throw new IllegalStateException("relay unavailable");
         };
-        var publisher = new OutboxPublisher(outboxService, failingTransport);
+        var properties = new OutboxPublisherProperties(
+                Duration.ofSeconds(2), Duration.ofSeconds(37), Duration.ofSeconds(11), 3, 4
+        );
+        var publisher = new OutboxPublisher(outboxService, failingTransport, properties);
 
-        for (int attempt = 1; attempt <= 4; attempt++) {
+        for (int attempt = 1; attempt < properties.maxAttempts(); attempt++) {
             publisher.publishReadyEvents();
 
             assertThat(jdbc.queryForObject("""
                 SELECT status = 'PENDING'
                     AND attempt_count = ?
-                    AND available_at = updated_at + interval '30 seconds'
+                    AND available_at = updated_at + make_interval(secs => CAST(? AS double precision))
                     AND last_error = 'IllegalStateException: relay unavailable'
                     AND claim_token IS NULL
                 FROM outbox_event WHERE id = ?
-                """, Boolean.class, attempt, eventId)).isTrue();
+                """, Boolean.class, attempt, properties.retryDelay().toSeconds(), eventId)).isTrue();
 
             jdbc.update("""
                 UPDATE outbox_event
@@ -157,16 +160,16 @@ class OutboxClaimRepositoryIT {
         publisher.publishReadyEvents();
         publisher.publishReadyEvents();
 
-        assertThat(sentIds).containsExactly(eventId, eventId, eventId, eventId, eventId);
+        assertThat(sentIds).hasSize(properties.maxAttempts()).containsOnly(eventId);
         assertThat(jdbc.queryForObject("""
             SELECT status = 'FAILED'
-                AND attempt_count = 5
+                AND attempt_count = ?
                 AND published_at IS NULL
                 AND last_error = 'IllegalStateException: relay unavailable'
                 AND locked_by IS NULL
                 AND locked_until IS NULL
                 AND claim_token IS NULL
             FROM outbox_event WHERE id = ?
-            """, Boolean.class, eventId)).isTrue();
+            """, Boolean.class, properties.maxAttempts(), eventId)).isTrue();
     }
 }

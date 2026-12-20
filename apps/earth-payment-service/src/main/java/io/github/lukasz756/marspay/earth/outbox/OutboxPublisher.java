@@ -6,7 +6,6 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
 import java.util.UUID;
 
 @Component
@@ -15,25 +14,25 @@ public class OutboxPublisher {
 
     private static final Logger logger = LoggerFactory.getLogger(OutboxPublisher.class);
 
-    private static final Duration RETRY_DELAY = Duration.ofSeconds(30);
-    private static final int MAX_EVENTS_PER_RUN = 50;
-    private static final int MAX_ATTEMPTS = 5;
-    private static final long RETRY_DELAY_SECONDS = 30;
-    private static final Duration LEASE = Duration.ofMinutes(2);
-
     private final String workerId = UUID.randomUUID().toString();
     private final OutboxService outboxService;
     private final OutboxTransport outboxTransport;
+    private final OutboxPublisherProperties properties;
 
-    public OutboxPublisher(OutboxService outboxService, OutboxTransport outboxTransport) {
+    public OutboxPublisher(
+            OutboxService outboxService,
+            OutboxTransport outboxTransport,
+            OutboxPublisherProperties properties
+    ) {
         this.outboxService = outboxService;
         this.outboxTransport = outboxTransport;
+        this.properties = properties;
     }
 
-    @Scheduled(fixedDelayString = "${marspay.outbox.publisher.fixed-delay-ms:5000}")
+    @Scheduled(fixedDelayString = "${marspay.outbox.publisher.fixed-delay}")
     public void publishReadyEvents() {
-        for (int i = 0; i < MAX_EVENTS_PER_RUN; i++) {
-            var next = outboxService.claimNext(workerId, LEASE);
+        for (int i = 0; i < properties.maxRecordsPerRun(); i++) {
+            var next = outboxService.claimNext(workerId, properties.leaseDuration());
             if (next.isEmpty()) {
                 return;
             }
@@ -53,7 +52,7 @@ public class OutboxPublisher {
             logger.warn("Failed to publish outbox event: eventId={}", message.eventId(), exception);
 
             boolean recorded = outboxService.recordFailedAttempt(
-                    claim, errorMessage(exception), RETRY_DELAY_SECONDS, MAX_ATTEMPTS);
+                    claim, errorMessage(exception), properties.retryDelay().toSeconds(), properties.maxAttempts());
             if (!recorded) {
                 logger.warn("Outbox claim lost before recording failure: eventId={}", message.eventId());
             }

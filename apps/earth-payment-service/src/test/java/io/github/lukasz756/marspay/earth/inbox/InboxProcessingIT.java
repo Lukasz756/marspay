@@ -23,6 +23,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class InboxProcessingIT {
 
+    private static final InboxProcessorProperties PROCESSOR_PROPERTIES = new InboxProcessorProperties(
+            Duration.ofSeconds(2), Duration.ofSeconds(37), Duration.ofMillis(11500), 3, 4
+    );
+
     @Container
     @ServiceConnection
     static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16");
@@ -142,7 +146,7 @@ class InboxProcessingIT {
         var request = authorizationRequest("timeout-once");
         UUID eventId = request.eventId();
         UUID paymentId = request.aggregateId();
-        var processor = new InboxProcessor(service);
+        var processor = new InboxProcessor(service, PROCESSOR_PROPERTIES);
 
         service.receive(request);
         processor.processReadyEvents();
@@ -170,14 +174,14 @@ class InboxProcessingIT {
     }
 
     @Test
-    void stopsRetryingAfterFifthFailure() {
+    void stopsRetryingAtTheConfiguredAttemptLimit() {
         var request = authorizationRequest("processor-down");
         UUID eventId = request.eventId();
-        var processor = new InboxProcessor(service);
+        var processor = new InboxProcessor(service, PROCESSOR_PROPERTIES);
 
         service.receive(request);
 
-        for (int attempt = 1; attempt <= 4; attempt++) {
+        for (int attempt = 1; attempt < PROCESSOR_PROPERTIES.maxAttempts(); attempt++) {
             processor.processReadyEvents();
 
             assertThat(inboxStatus(eventId)).isEqualTo("PENDING");
@@ -188,13 +192,13 @@ class InboxProcessingIT {
         processor.processReadyEvents();
 
         assertThat(inboxStatus(eventId)).isEqualTo("FAILED");
-        assertThat(attemptCount(eventId)).isEqualTo(5);
+        assertThat(attemptCount(eventId)).isEqualTo(PROCESSOR_PROPERTIES.maxAttempts());
         assertThat(resultTypes(request.aggregateId())).isEmpty();
 
         processor.processReadyEvents();
 
         assertThat(inboxStatus(eventId)).isEqualTo("FAILED");
-        assertThat(attemptCount(eventId)).isEqualTo(5);
+        assertThat(attemptCount(eventId)).isEqualTo(PROCESSOR_PROPERTIES.maxAttempts());
         assertThat(resultTypes(request.aggregateId())).isEmpty();
     }
 

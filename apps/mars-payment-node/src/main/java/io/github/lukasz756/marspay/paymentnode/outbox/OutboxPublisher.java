@@ -6,7 +6,6 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -18,42 +17,33 @@ public class OutboxPublisher {
     private static final Logger logger =
             LoggerFactory.getLogger(OutboxPublisher.class);
 
-    private static final int BATCH_SIZE = 50;
-    private static final int MAX_ATTEMPTS = 5;
-
-    private static final Duration LEASE_DURATION =
-            Duration.ofSeconds(60);
-
-    private static final Duration RETRY_DELAY =
-            Duration.ofSeconds(30);
-
     private final String workerId =
             "mars-payment-node-" + UUID.randomUUID();
 
     private final OutboxService outboxService;
     private final OutboxTransport outboxTransport;
+    private final OutboxPublisherProperties properties;
 
     public OutboxPublisher(
             OutboxService outboxService,
-            OutboxTransport outboxTransport
+            OutboxTransport outboxTransport,
+            OutboxPublisherProperties properties
     ) {
         this.outboxService = outboxService;
         this.outboxTransport = outboxTransport;
+        this.properties = properties;
     }
 
-    @Scheduled(
-            fixedDelayString =
-                    "${marspay.outbox.publisher.fixed-delay-ms:5000}"
-    )
+    @Scheduled(fixedDelayString = "${marspay.outbox.publisher.fixed-delay}")
     public void publishReadyEvents() {
         Instant now = Instant.now();
 
         List<ClaimedOutboxMessage> claimedMessages =
                 outboxService.claimReadyEvents(
                         now,
-                        now.plus(LEASE_DURATION),
+                        now.plus(properties.leaseDuration()),
                         workerId,
-                        BATCH_SIZE
+                        properties.batchSize()
                 );
 
         for (ClaimedOutboxMessage claimedMessage : claimedMessages) {
@@ -104,8 +94,8 @@ public class OutboxPublisher {
                     message.eventId(),
                     claimToken,
                     errorMessage(publishingException),
-                    Instant.now().plus(RETRY_DELAY),
-                    MAX_ATTEMPTS
+                    Instant.now().plus(properties.retryDelay()),
+                    properties.maxAttempts()
             );
         } catch (RuntimeException exception) {
             logger.error(

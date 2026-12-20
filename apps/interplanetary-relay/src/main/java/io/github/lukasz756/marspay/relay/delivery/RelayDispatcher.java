@@ -7,34 +7,31 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
 import java.util.UUID;
 
 @Component
 public class RelayDispatcher {
     private static final Logger logger = LoggerFactory.getLogger(RelayDispatcher.class);
 
-    private static final int MAX_MESSAGES_PER_RUN = 50;
-    private static final int MAX_ATTEMPTS = 5;
-    private static final long RETRY_DELAY_SECONDS = 30;
-    private static final Duration LEASE = Duration.ofMinutes(2);
-
     private final String workerId = UUID.randomUUID().toString();
     private final RelayDeliveryService relayDeliveryService;
     private final RelayTransport relayTransport;
+    private final RelayDispatcherProperties properties;
 
     public RelayDispatcher(
             RelayDeliveryService relayDeliveryService,
-            RelayTransport relayTransport
+            RelayTransport relayTransport,
+            RelayDispatcherProperties properties
     ) {
         this.relayDeliveryService = relayDeliveryService;
         this.relayTransport = relayTransport;
+        this.properties = properties;
     }
 
-    @Scheduled(fixedDelay = 5000)
+    @Scheduled(fixedDelayString = "${marspay.relay.dispatcher.fixed-delay}")
     public void dispatchReadyMessages() {
-        for (int processed = 0; processed < MAX_MESSAGES_PER_RUN; processed++) {
-            var next = relayDeliveryService.claimNext(workerId, LEASE);
+        for (int processed = 0; processed < properties.maxRecordsPerRun(); processed++) {
+            var next = relayDeliveryService.claimNext(workerId, properties.leaseDuration());
             if (next.isEmpty()) {
                 return;
             }
@@ -54,7 +51,7 @@ public class RelayDispatcher {
 
             if (!relayDeliveryService.recordFailedAttempt(
                     workerId, claim, errorMessage(exception),
-                    RETRY_DELAY_SECONDS, MAX_ATTEMPTS)) {
+                    properties.retryDelay().toSeconds(), properties.maxAttempts())) {
                 logger.warn("Relay claim lost before recording failure: eventId={}",
                         message.eventId());
             }

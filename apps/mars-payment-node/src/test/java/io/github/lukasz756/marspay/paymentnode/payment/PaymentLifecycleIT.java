@@ -2,6 +2,7 @@ package io.github.lukasz756.marspay.paymentnode.payment;
 
 import io.github.lukasz756.marspay.paymentnode.account.BalanceAccount;
 import io.github.lukasz756.marspay.paymentnode.inbox.InboxProcessor;
+import io.github.lukasz756.marspay.paymentnode.inbox.InboxProcessorProperties;
 import io.github.lukasz756.marspay.paymentnode.inbox.InboxService;
 import io.github.lukasz756.marspay.paymentnode.inbox.IncomingEventRequest;
 import io.github.lukasz756.marspay.paymentnode.inbox.PaymentResultPayload;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -143,7 +145,10 @@ class PaymentLifecycleIT extends AbstractPaymentIT {
                                                                 objectMapper.valueToTree(payload));
 
         byte[] body = objectMapper.writeValueAsBytes(request);
-        var processor = new InboxProcessor(inboxService);
+        var properties = new InboxProcessorProperties(
+                Duration.ofSeconds(2), Duration.ofSeconds(37), Duration.ofMillis(11500), 3, 4
+        );
+        var processor = new InboxProcessor(inboxService, properties);
 
         mockMvc.perform(post("/internal/relay/events").contentType(MediaType.APPLICATION_JSON)
                         .with(relayJwt()).content(body))
