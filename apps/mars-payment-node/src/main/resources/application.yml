@@ -34,6 +34,13 @@ spring:
     change-log: classpath:/db/changelog/db.changelog-master.yaml
 
 marspay:
+  http:
+    delivery:
+      connect-timeout: 2s
+      read-timeout: 5s
+    oauth2:
+      connect-timeout: 2s
+      read-timeout: 3s
   inbox:
     processor:
       fixed-delay: 5s

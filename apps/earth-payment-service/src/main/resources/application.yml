@@ -37,6 +37,13 @@ server:
   port: 8082
 
 marspay:
+  http:
+    delivery:
+      connect-timeout: 2s
+      read-timeout: 5s
+    oauth2:
+      connect-timeout: 2s
+      read-timeout: 3s
   inbox:
     processor:
       fixed-delay: 5s
