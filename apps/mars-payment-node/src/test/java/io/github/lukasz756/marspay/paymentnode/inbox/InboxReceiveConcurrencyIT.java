@@ -127,8 +127,6 @@ public class InboxReceiveConcurrencyIT {
     @Test
     @org.springframework.transaction.annotation.Transactional
     void reclaimsExpiredAuthorizationResultWithANewToken() throws Exception {
-        // Pozostałe testy w tej klasie mogą zostawić gotowe zdarzenia.
-        // Zmiana jest lokalna dla transakcji testowej i zostanie wycofana.
         jdbc.update("""
                 UPDATE inbox_event
                 SET available_at = statement_timestamp() + interval '1 day'

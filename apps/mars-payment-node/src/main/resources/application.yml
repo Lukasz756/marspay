@@ -51,7 +51,7 @@ marspay:
   outbox:
     publisher:
       fixed-delay: 5s
-      lease-duration: 60s
+      lease-duration: 2m
       retry-delay: 30s
-      batch-size: 50
+      batch-size: 5
       max-attempts: 5
